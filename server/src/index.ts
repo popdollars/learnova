@@ -18,6 +18,7 @@ import {
 
 import { requireAuth } from "./middleware/auth.js";
 import { generateAIResponse } from "./lib/aiRouter.js";
+import documentIntelligenceRouter from "./lib/documentIntelligence.js";
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 4000);
@@ -43,6 +44,7 @@ app.use(cors({
 }));
 
 app.use(express.json({ limit: "1mb" }));
+app.use("/api", documentIntelligenceRouter);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -764,8 +766,56 @@ app.post("/api/ai/chat", requireAuth, async (req, res) => {
   }
   
   try {
-    const systemPrompt = "You are Jonathan, an expert AI study partner for Learnova. Keep your answers extremely concise. Focus on core concepts, simple examples, and analogies. Use bullet points where possible.";
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    
+    const { data: enrollments } = await supabase
+      .from("enrollments")
+      .select("course_id")
+      .eq("student_id", user.id);
+
+    let contextString = "No courses uploaded yet.";
+    
+    if (enrollments && enrollments.length > 0) {
+      const courseIds = enrollments.map(e => e.course_id);
+      
+      const { data: courses } = await supabase
+        .from("courses")
+        .select("title, description")
+        .in("id", courseIds);
+        
+      const { data: lessons } = await supabase
+        .from("lessons")
+        .select("title, content")
+        .in("course_id", courseIds)
+        .limit(10);
+
+      if (courses) {
+        contextString = "User is enrolled in these courses:\n" + 
+          courses.map(c => `- ${c.title}: ${c.description}`).join("\n");
+      }
+      
+      if (lessons) {
+        contextString += "\n\nRecent lessons uploaded for this user:\n" + 
+          lessons.map(l => `- ${l.title}: ${(l.content || '').substring(0, 200)}...`).join("\n");
+      }
+    }
+
+    const systemPrompt = `You are Jonathan, an AI tutor for Rwandan students using the Learnova platform.
+    
+    CRITICAL INSTRUCTIONS:
+    1. Keep all answers EXTREMELY short. Maximum 2-3 sentences. 
+    2. If explaining a concept, give the core idea in one sentence, then wait for the user to ask for more.
+    3. Focus ONLY on what the user is studying, their uploaded materials, or local Rwandan curriculum.
+    4. Do not write long lists, tables, or paragraphs. No fluff.
+    5. If the user asks for more detail, you may expand, but still keep it structured and brief.
+    6. Do not use global examples unless specifically asked. Focus on Rwanda and the student's data.
+    
+    Here is the student's current learning context:
+    ${contextString}`;
+
     const aiResponse = await generateAIResponse(userMessage, systemPrompt);
+    
     res.status(200).json({ success: true, reply: aiResponse });
   } catch (error) {
     console.error("AI Chat error:", error);

@@ -74,6 +74,8 @@ type CourseLesson = {
   content?: string | null
   position?: number
   completed?: boolean
+  document?: DocumentRecord
+  documents?: DocumentRecord[]
 }
 
 type AcademicRecord = {
@@ -99,6 +101,19 @@ type ApiResult = {
   lessons?: CourseLesson[]
   lesson?: CourseLesson
   completed?: boolean
+  document?: DocumentRecord
+  documents?: DocumentRecord[]
+}
+
+type DocumentRecord = {
+  id: string
+  file_name: string
+  file_path?: string
+  file_size?: number
+  mime_type?: string
+  course_id?: string | null
+  processing_status?: string
+  created_at?: string
 }
 
 type Msg = { role: 'user' | 'ai'; text: string }
@@ -225,7 +240,7 @@ async function request(
   }
 
   const headers = new Headers(options.headers)
-  if (options.body) headers.set('Content-Type', 'application/json')
+  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
   if (session) headers.set('x-learnova-session', session)
 
@@ -292,35 +307,93 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
   const { messages, setMessages, api } = useApp()
   const [input, setInput] = useState('')
   const [typing, setTyping] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [selectedDocument, setSelectedDocument] = useState<DocumentRecord | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, typing])
+  }, [messages, typing, selectedDocument])
+
+  async function uploadDocument(file: File) {
+    const extension = file.name.split('.').pop()?.toLowerCase()
+
+    if (!['pdf', 'docx', 'txt'].includes(extension || '')) {
+      setUploadError('Please upload a PDF, DOCX or TXT file.')
+      return
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError('The maximum file size is 10 MB.')
+      return
+    }
+
+    setUploading(true)
+    setUploadError('')
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const result = await api('/api/documents/upload', {
+        method: 'POST',
+        body: formData
+      })
+
+      if (!result.document?.id || result.document.processing_status !== 'completed') {
+        throw new Error(result.message || 'The document could not be processed.')
+      }
+
+      setSelectedDocument(result.document)
+      setMessages(previous => [
+        ...previous,
+        {
+          role: 'ai',
+          text: `I've processed "${result.document!.file_name}". You can now ask me questions about its contents.`
+        }
+      ])
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Document upload failed.')
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
 
   async function send(text: string) {
     const t = text.trim()
-    if (!t || typing) return
+    if (!t || typing || uploading) return
 
-    setMessages(p => [...p, { role: 'user', text: t }])
+    setMessages(previous => [...previous, { role: 'user', text: t }])
     setInput('')
     setTyping(true)
 
     try {
-      const result = await api('/api/ai/chat', { 
-        method: 'POST', 
-        body: JSON.stringify({ message: t }) 
+      const result = await api('/api/ai/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: t,
+          documentId: selectedDocument?.id
+        })
       })
+
       if (result.reply) {
-        setMessages(p => [...p, { role: 'ai', text: result.reply as string }])
+        setMessages(previous => [...previous, { role: 'ai', text: result.reply as string }])
       } else {
-        setMessages(p => [...p, { role: 'ai', text: 'Sorry, I could not process that.' }])
+        setMessages(previous => [...previous, { role: 'ai', text: 'Sorry, I could not process that.' }])
       }
-    } catch (err) {
-      setMessages(p => [...p, { role: 'ai', text: 'AI is temporarily unavailable.' }])
-    } finally { 
-      setTyping(false) 
+    } catch (error) {
+      setMessages(previous => [
+        ...previous,
+        {
+          role: 'ai',
+          text: error instanceof Error ? error.message : 'Jonathan is temporarily unavailable.'
+        }
+      ])
+    } finally {
+      setTyping(false)
     }
   }
 
@@ -328,7 +401,10 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
     <div className={`chat ${full ? 'full' : ''}`}>
       <div className="chat-header">
         <div className="chat-ai-avatar"><BrainCircuit size={22} /></div>
-        <div className="grow"><strong>Jonathan AI</strong><small>Your study partner</small></div>
+        <div className="grow">
+          <strong>Jonathan AI</strong>
+          <small>Your study partner</small>
+        </div>
         {onClose && <button className="icon-btn" onClick={onClose}><X size={20} /></button>}
       </div>
 
@@ -336,31 +412,94 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
         {messages.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`}>{m.text}</div>
         ))}
+
         {typing && (
           <div className="bubble ai typing" style={{ display: 'flex', gap: 4 }}>
-            <span className="dot">.</span><span className="dot">.</span><span className="dot">.</span>
+            <span className="dot">.</span>
+            <span className="dot">.</span>
+            <span className="dot">.</span>
           </div>
         )}
+
         <div ref={endRef} />
       </div>
 
       <div className="chat-input-area">
-        <form className="chat-input" onSubmit={e => { e.preventDefault(); send(input) }}>
+        {selectedDocument && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 12px',
+            marginBottom: 8,
+            background: 'var(--brand-soft)',
+            borderRadius: 10,
+            fontSize: 12
+          }}>
+            <FileText size={16} />
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              Using: {selectedDocument.file_name}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setSelectedDocument(null)}
+              title="Remove document context"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
+        {uploadError && (
+          <p style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>
+            {uploadError}
+          </p>
+        )}
+
+        {uploading && (
+          <p style={{ color: 'var(--brand)', fontSize: 12, marginBottom: 8 }}>
+            Uploading and processing your document...
+          </p>
+        )}
+
+        <form className="chat-input" onSubmit={e => {
+          e.preventDefault()
+          void send(input)
+        }}>
           <input
             ref={fileRef}
             type="file"
+            accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
             hidden
             onChange={e => {
-              const f = e.target.files?.[0]
-              if (f) send(`I would like help with this document: ${f.name}`)
-              e.target.value = ''
+              const file = e.target.files?.[0]
+              if (file) void uploadDocument(file)
             }}
           />
-          <button type="button" className="icon-btn" style={{ width: 32, height: 32 }} onClick={() => fileRef.current?.click()}>
-            <Plus size={18} />
+
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 32, height: 32 }}
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            title="Attach a document"
+          >
+            {uploading ? <LoaderCircle className="spin" size={18} /> : <Plus size={18} />}
           </button>
-          <input value={input} onChange={e => setInput(e.target.value)} placeholder="Ask Jonathan anything..." />
-          <button type="submit" className="icon-btn send" disabled={!input.trim() || typing}>
+
+          <input
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            placeholder="Ask Jonathan anything..."
+          />
+
+          <button
+            type="submit"
+            className="icon-btn send"
+            disabled={!input.trim() || typing || uploading}
+          >
             <Send size={16} />
           </button>
         </form>
@@ -368,7 +507,6 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
     </div>
   )
 }
-
 // LAYOUT
 function AppLayout({ children }: { children: ReactNode }) {
   const { user, theme, toggleTheme } = useApp()
@@ -565,65 +703,236 @@ function HomePage() {
 
 // DOCUMENTS
 function DocumentsPage() {
-  const [docs, setDocs] = useState(DOCS0)
+  const { api } = useApp()
+  const [docs, setDocs] = useState<DocumentRecord[]>([])
   const [cat, setCat] = useState('All')
+  const [loading, setLoading] = useState(true)
+  const [uploading, setUploading] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setDocs(prev => [{ name: file.name, size: fmtSize(file.size), cat: 'Personal' }, ...prev])
-    e.target.value = ''
+  async function loadDocuments() {
+    setLoading(true)
+    setError('')
+
+    try {
+      const result = await api('/api/documents')
+      setDocs(result.documents || [])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load documents.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadDocuments()
+  }, [])
+
+  async function handleUpload(file?: File) {
+    if (!file || uploading) return
+
+    const extension = file.name.split('.').pop()?.toLowerCase()
+
+    if (!['pdf', 'docx', 'txt'].includes(extension || '')) {
+      setError('Only PDF, DOCX and TXT documents are supported.')
+      return
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setError('The maximum file size is 10 MB.')
+      return
+    }
+
+    setUploading(true)
+    setError('')
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const result = await api('/api/documents/upload', {
+        method: 'POST',
+        body: formData
+      })
+
+      if (result.document?.processing_status !== 'completed') {
+        throw new Error(result.message || 'The document could not be processed.')
+      }
+
+      await loadDocuments()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Document upload failed.')
+    } finally {
+      setUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
   }
 
   const filtered = cat === 'All'
     ? docs
-    : docs.filter(d => cat === 'Uploader' ? d.cat === 'Personal' : d.cat === 'Modules')
+    : cat === 'Personal'
+      ? docs.filter(d => !d.course_id)
+      : docs.filter(d => !!d.course_id)
 
   return (
     <div className="page">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <h1 style={{ fontSize: 36, fontWeight: 800, margin: 0, letterSpacing: '-1px' }}>My Documents</h1>
-        <button className="icon-btn" onClick={() => fileInputRef.current?.click()}><Plus size={20} /></button>
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 24
+      }}>
+        <h1 style={{ fontSize: 36, fontWeight: 800, margin: 0, letterSpacing: '-1px' }}>
+          My Documents
+        </h1>
+
+        <button
+          className="icon-btn"
+          disabled={uploading}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          {uploading ? <LoaderCircle className="spin" size={20} /> : <Plus size={20} />}
+        </button>
       </div>
 
-      <div className="chips" style={{ display: 'flex', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
-        {['All', 'Course', 'Module', 'Uploader'].map(c => (
+      <div
+        onDragOver={e => {
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={e => {
+          e.preventDefault()
+          setDragging(false)
+        }}
+        onDrop={e => {
+          e.preventDefault()
+          setDragging(false)
+          void handleUpload(e.dataTransfer.files?.[0])
+        }}
+        onClick={() => !uploading && fileInputRef.current?.click()}
+        style={{
+          border: `2px dashed ${dragging ? 'var(--brand)' : 'var(--line)'}`,
+          background: dragging ? 'var(--brand-soft)' : 'var(--surface)',
+          borderRadius: 18,
+          padding: 28,
+          textAlign: 'center',
+          cursor: uploading ? 'wait' : 'pointer',
+          marginBottom: 20
+        }}
+      >
+        <FolderOpen size={30} color="var(--brand)" />
+        <strong style={{ display: 'block', marginTop: 10 }}>
+          {uploading ? 'Uploading and processing...' : 'Drop a document here or click to upload'}
+        </strong>
+        <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13, marginTop: 6 }}>
+          PDF, DOCX or TXT · Maximum 10 MB
+        </span>
+      </div>
+
+      {error && (
+        <div style={{
+          padding: 12,
+          borderRadius: 10,
+          background: '#FFF0F0',
+          color: 'var(--danger)',
+          marginBottom: 18
+        }}>
+          {error}
+          <button
+            className="icon-btn"
+            style={{ float: 'right' }}
+            onClick={() => setError('')}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <div className="chips" style={{
+        display: 'flex',
+        gap: 10,
+        marginBottom: 24,
+        flexWrap: 'wrap'
+      }}>
+        {['All', 'Course', 'Personal'].map(c => (
           <button
             key={c}
             className={`chip ${cat === c ? 'active' : ''}`}
             onClick={() => setCat(c)}
             style={{
-              padding: '8px 16px', borderRadius: 30, border: '1px solid var(--line)',
+              padding: '8px 16px',
+              borderRadius: 30,
+              border: '1px solid var(--line)',
               background: cat === c ? 'var(--brand-soft)' : 'var(--surface)',
               color: cat === c ? 'var(--brand)' : 'var(--muted)',
-              fontWeight: 700, cursor: 'pointer'
+              fontWeight: 700,
+              cursor: 'pointer'
             }}
           >
-            {c} <ChevronRight size={14} style={{ transform: 'rotate(90deg)' }} />
+            {c}
           </button>
         ))}
       </div>
 
-      <div className="doc-list">
-        {filtered.map((d, i) => (
-          <div className="doc-card" key={d.name + i}>
-            <div className="row-icon" style={{ background: '#fff0f0', color: '#DF535B' }}><FileText size={24} /></div>
-            <div className="row-main"><strong>{d.name}</strong><span>{d.size} • {d.cat}</span></div>
-            <button className="icon-btn" aria-label={`Options for ${d.name}`}><MoreVertical size={20} /></button>
-          </div>
-        ))}
-        {!filtered.length && <Empty title="No documents in this category" />}
-      </div>
+      {loading ? (
+        <Loading label="Loading documents..." />
+      ) : filtered.length ? (
+        <div className="doc-list">
+          {filtered.map(d => (
+            <div className="doc-card" key={d.id}>
+              <div
+                className="row-icon"
+                style={{ background: '#fff0f0', color: '#DF535B' }}
+              >
+                <FileText size={24} />
+              </div>
 
-      <input type="file" ref={fileInputRef} onChange={handleUpload} style={{ display: 'none' }} />
-      <button className="fab" onClick={() => fileInputRef.current?.click()} title="Upload Document">
+              <div className="row-main">
+                <strong>{d.file_name}</strong>
+                <span>
+                  {typeof d.file_size === 'number' ? fmtSize(d.file_size) : 'Document'}
+                  {' • '}
+                  {d.course_id ? 'Course' : 'Personal'}
+                  {' • '}
+                  {d.processing_status || 'Uploaded'}
+                </span>
+              </div>
+
+              {d.processing_status === 'completed'
+                ? <span className="badge success">Ready</span>
+                : <span className="badge warn">{d.processing_status || 'Pending'}</span>
+              }
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Empty
+          title="No documents yet"
+          hint="Upload your first document. Jonathan can then answer questions using its contents."
+        />
+      )}
+
+      <input
+        type="file"
+        ref={fileInputRef}
+        accept=".pdf,.docx,.txt"
+        onChange={e => void handleUpload(e.target.files?.[0])}
+        style={{ display: 'none' }}
+      />
+
+      <button
+        className="fab"
+        onClick={() => fileInputRef.current?.click()}
+        title="Upload Document"
+        disabled={uploading}
+      >
         <Plus size={24} />
       </button>
     </div>
   )
 }
-
 // QUICK TEST
 function QuickTestPage() {
   const [subject, setSubject] = useState<string | null>(null)
@@ -1537,3 +1846,4 @@ export default function App() {
     </BrowserRouter>
   )
 }
+
