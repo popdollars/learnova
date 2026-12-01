@@ -119,6 +119,17 @@ app.get("/api/health", (_req: Request, res: Response) => {
   });
 });
 
+// Simple health-check alias for uptime monitoring services.
+app.get("/health", (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    status: "ok",
+    message: "Learnova API is running.",
+    service: "Learnova Backend",
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.get("/api/supabase-health", async (_req: Request, res: Response) => {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY;
