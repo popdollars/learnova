@@ -1,5 +1,5 @@
 ﻿import {
-  createContext, useContext, useEffect, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useRef, useState,
   type Dispatch, type FormEvent, type ReactNode, type SetStateAction
 } from 'react'
 import {
@@ -11,7 +11,8 @@ import {
   Menu, User, LoaderCircle, Target, FileText, Bell, Compass,
   ClipboardList, Clock, Briefcase, FolderOpen, Home, Plus, Send,
   ChevronRight, ArrowLeft, X, Moon, Sun, Eye, EyeOff, Trophy,
-  Settings, Lightbulb, MoreVertical, Mic, Timer, Award, AlertCircle
+  Settings, Lightbulb, MoreVertical, Mic, Timer, Award, AlertCircle,
+  Trash2, Share2
 } from 'lucide-react'
 import './App.css'
 import './Auth.css'
@@ -112,8 +113,11 @@ type DocumentRecord = {
   file_size?: number
   mime_type?: string
   course_id?: string | null
+  category?: string
   processing_status?: string
+  processing_error?: string
   created_at?: string
+  url?: string
 }
 
 type Msg = { role: 'user' | 'ai'; text: string }
@@ -140,16 +144,12 @@ const rel = (n: number) =>
   n < 0 ? 'Past due' : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`
 
 const fmtSize = (b: number) =>
-  b > 1048576
-    ? `${(b / 1048576).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(b / 1024))} KB`
+  b === 0 ? '0 KB' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`
 
 const pct = (c: DashboardCourse) => {
   const v = c.progress_percentage ?? c.progress_percent ?? c.progress
   if (typeof v === 'number') return Math.max(0, Math.min(100, Math.round(v)))
-  return c.total_lessons
-    ? Math.round(((c.completed_lessons || 0) / c.total_lessons) * 100)
-    : 0
+  return c.total_lessons ? Math.round(((c.completed_lessons || 0) / c.total_lessons) * 100) : 0
 }
 
 const initialsOf = (name: string) =>
@@ -183,13 +183,6 @@ const UPCOMING = [
   { off: 3, title: 'Submit Shakespeare essay', type: 'Assignment' },
   { off: 5, title: 'Physics lab session', type: 'Class' },
   { off: 9, title: 'Biology midterm', type: 'Exam' }
-]
-
-const DOCS0 = [
-  { name: 'Lab report.pdf', size: '2.4 MB', cat: 'Modules' },
-  { name: 'Study notes.docx', size: '1.1 MB', cat: 'Personal' },
-  { name: 'Calculus summary.pdf', size: '5.0 MB', cat: 'Modules' },
-  { name: 'Project brief.pdf', size: '800 KB', cat: 'Personal' }
 ]
 
 const NOTIFS0 = [
@@ -261,6 +254,12 @@ async function request(
 const getDeviceLabel = () =>
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 'Mobile' : 'Desktop'
 
+// BULLETPROOF MOBILE CHECK
+const isMobileDevice = () => {
+  if (typeof window === 'undefined') return false
+  return window.innerWidth <= 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+}
+
 function createAuthUser(result: ApiResult): AuthUser {
   const m = result.user?.metadata || {}
   return {
@@ -302,7 +301,6 @@ const PageHead = ({ title, sub, right }: { title: string; sub?: string; right?: 
   </div>
 )
 
-// CHAT PANEL (Connected to real AI)
 function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) {
   const { messages, setMessages, api } = useApp()
   const [input, setInput] = useState('')
@@ -336,22 +334,28 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
     try {
       const formData = new FormData()
       formData.append('file', file)
+      formData.append('category', 'Personal')
 
-      const result = await api('/api/documents/upload', {
-        method: 'POST',
-        body: formData
-      })
+      const result = await api('/api/documents/upload', { method: 'POST', body: formData })
+      if (!result.document?.id) throw new Error(result.message || 'The document could not be uploaded.')
 
-      if (!result.document?.id || result.document.processing_status !== 'completed') {
-        throw new Error(result.message || 'The document could not be processed.')
+      let doc = result.document
+      for (let i = 0; i < 30 && doc.processing_status !== 'completed' && doc.processing_status !== 'failed'; i++) {
+        await new Promise(r => setTimeout(r, 2000))
+        try {
+          const status = await api(`/api/documents/${doc.id}/status`)
+          if (status.document) doc = { ...doc, ...status.document }
+        } catch { /* keep polling */ }
       }
 
-      setSelectedDocument(result.document)
+      if (doc.processing_status === 'failed') throw new Error('Document processing failed.')
+
+      setSelectedDocument(doc)
       setMessages(previous => [
         ...previous,
         {
           role: 'ai',
-          text: `I've processed "${result.document!.file_name}". You can now ask me questions about its contents.`
+          text: `I've processed "${doc.file_name}". You can now ask me questions about its contents.`
         }
       ])
     } catch (error) {
@@ -373,24 +377,17 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
     try {
       const result = await api('/api/ai/chat', {
         method: 'POST',
-        body: JSON.stringify({
-          message: t,
-          documentId: selectedDocument?.id
-        })
+        body: JSON.stringify({ message: t, documentId: selectedDocument?.id })
       })
 
-      if (result.reply) {
-        setMessages(previous => [...previous, { role: 'ai', text: result.reply as string }])
-      } else {
-        setMessages(previous => [...previous, { role: 'ai', text: 'Sorry, I could not process that.' }])
-      }
+      setMessages(previous => [
+        ...previous,
+        { role: 'ai', text: result.reply || 'Sorry, I could not process that.' }
+      ])
     } catch (error) {
       setMessages(previous => [
         ...previous,
-        {
-          role: 'ai',
-          text: error instanceof Error ? error.message : 'Jonathan is temporarily unavailable.'
-        }
+        { role: 'ai', text: error instanceof Error ? error.message : 'Jonathan is temporarily unavailable.' }
       ])
     } finally {
       setTyping(false)
@@ -415,9 +412,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
 
         {typing && (
           <div className="bubble ai typing" style={{ display: 'flex', gap: 4 }}>
-            <span className="dot">.</span>
-            <span className="dot">.</span>
-            <span className="dot">.</span>
+            <span className="dot">.</span><span className="dot">.</span><span className="dot">.</span>
           </div>
         )}
 
@@ -426,80 +421,27 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
 
       <div className="chat-input-area">
         {selectedDocument && (
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 12px',
-            marginBottom: 8,
-            background: 'var(--brand-soft)',
-            borderRadius: 10,
-            fontSize: 12
-          }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', marginBottom: 8, background: 'var(--brand-soft)', borderRadius: 10, fontSize: 12 }}>
             <FileText size={16} />
             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               Using: {selectedDocument.file_name}
             </span>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setSelectedDocument(null)}
-              title="Remove document context"
-            >
+            <button type="button" className="icon-btn" onClick={() => setSelectedDocument(null)} title="Remove document context">
               <X size={15} />
             </button>
           </div>
         )}
 
-        {uploadError && (
-          <p style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>
-            {uploadError}
-          </p>
-        )}
+        {uploadError && <p style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{uploadError}</p>}
+        {uploading && <p style={{ color: 'var(--brand)', fontSize: 12, marginBottom: 8 }}>Uploading and processing your document...</p>}
 
-        {uploading && (
-          <p style={{ color: 'var(--brand)', fontSize: 12, marginBottom: 8 }}>
-            Uploading and processing your document...
-          </p>
-        )}
-
-        <form className="chat-input" onSubmit={e => {
-          e.preventDefault()
-          void send(input)
-        }}>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
-            hidden
-            onChange={e => {
-              const file = e.target.files?.[0]
-              if (file) void uploadDocument(file)
-            }}
-          />
-
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 32, height: 32 }}
-            disabled={uploading}
-            onClick={() => fileRef.current?.click()}
-            title="Attach a document"
-          >
+        <form className="chat-input" onSubmit={e => { e.preventDefault(); void send(input) }}>
+          <input ref={fileRef} type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void uploadDocument(file) }} />
+          <button type="button" className="icon-btn" style={{ width: 32, height: 32 }} disabled={uploading} onClick={() => fileRef.current?.click()} title="Attach a document">
             {uploading ? <LoaderCircle className="spin" size={18} /> : <Plus size={18} />}
           </button>
-
-          <input
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            placeholder="Ask Jonathan anything..."
-          />
-
-          <button
-            type="submit"
-            className="icon-btn send"
-            disabled={!input.trim() || typing || uploading}
-          >
+          <input value={input} onChange={e => setInput(e.target.value)} placeholder="Ask Jonathan anything..." />
+          <button type="submit" className="icon-btn send" disabled={!input.trim() || typing || uploading}>
             <Send size={16} />
           </button>
         </form>
@@ -507,7 +449,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
     </div>
   )
 }
-// LAYOUT
+
 function AppLayout({ children }: { children: ReactNode }) {
   const { user, theme, toggleTheme } = useApp()
   const navigate = useNavigate()
@@ -613,9 +555,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           </header>
 
           <main className="content">
-            {isAI
-              ? <div className="ai-full-page" style={{ height: 'calc(100vh - 76px)', padding: 0 }}><ChatPanel full /></div>
-              : children}
+            {isAI ? <div className="ai-full-page" style={{ height: 'calc(100vh - 76px)', padding: 0 }}><ChatPanel full /></div> : children}
           </main>
         </div>
 
@@ -639,7 +579,6 @@ function AppLayout({ children }: { children: ReactNode }) {
   )
 }
 
-// HOME
 function HomePage() {
   const { user, dashboard, loading } = useApp()
   const navigate = useNavigate()
@@ -701,7 +640,6 @@ function HomePage() {
   )
 }
 
-// DOCUMENTS
 function DocumentsPage() {
   const { api } = useApp()
   const [docs, setDocs] = useState<DocumentRecord[]>([])
@@ -711,11 +649,11 @@ function DocumentsPage() {
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const isMobile = isMobileDevice()
 
-  async function loadDocuments() {
+  const loadDocuments = useCallback(async () => {
     setLoading(true)
     setError('')
-
     try {
       const result = await api('/api/documents')
       setDocs(result.documents || [])
@@ -724,22 +662,35 @@ function DocumentsPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [api])
 
   useEffect(() => {
     void loadDocuments()
-  }, [])
+  }, [loadDocuments])
+
+  async function pollStatus(id: string) {
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 2000))
+      try {
+        const res = await api(`/api/documents/${id}/status`)
+        const status = res.document?.processing_status
+        if (status === 'completed' || status === 'failed') {
+          await loadDocuments()
+          if (status === 'failed') setError('Document processing failed.')
+          return
+        }
+      } catch { /* keep polling */ }
+    }
+  }
 
   async function handleUpload(file?: File) {
     if (!file || uploading) return
 
     const extension = file.name.split('.').pop()?.toLowerCase()
-
     if (!['pdf', 'docx', 'txt'].includes(extension || '')) {
       setError('Only PDF, DOCX and TXT documents are supported.')
       return
     }
-
     if (file.size > 10 * 1024 * 1024) {
       setError('The maximum file size is 10 MB.')
       return
@@ -751,17 +702,13 @@ function DocumentsPage() {
     try {
       const formData = new FormData()
       formData.append('file', file)
+      formData.append('category', cat === 'Personal' ? 'Personal' : 'Course')
 
-      const result = await api('/api/documents/upload', {
-        method: 'POST',
-        body: formData
-      })
-
-      if (result.document?.processing_status !== 'completed') {
-        throw new Error(result.message || 'The document could not be processed.')
-      }
+      const result = await api('/api/documents/upload', { method: 'POST', body: formData })
+      if (!result.document?.id) throw new Error(result.message || 'The document could not be uploaded.')
 
       await loadDocuments()
+      void pollStatus(result.document.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Document upload failed.')
     } finally {
@@ -770,92 +717,82 @@ function DocumentsPage() {
     }
   }
 
+  async function handleDelete(id: string, name: string) {
+    if (!window.confirm(`Are you sure you want to delete "${name}"?`)) return
+    
+    try {
+      await api(`/api/documents/${id}`, { method: 'DELETE' })
+      await loadDocuments()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not delete document.')
+    }
+  }
+
+  async function handleShare(url: string, name: string) {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: name,
+          text: `Check out this document from Learnova: ${name}`,
+          url: url,
+        })
+      } catch {
+        // User cancelled share
+      }
+    } else {
+      await navigator.clipboard.writeText(url)
+      alert('Link copied to clipboard!')
+    }
+  }
+
   const filtered = cat === 'All'
     ? docs
     : cat === 'Personal'
-      ? docs.filter(d => !d.course_id)
-      : docs.filter(d => !!d.course_id)
+      ? docs.filter(d => !d.course_id && d.category === 'Personal')
+      : docs.filter(d => !!d.course_id || d.category === 'Course')
 
   return (
     <div className="page">
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 24
-      }}>
-        <h1 style={{ fontSize: 36, fontWeight: 800, margin: 0, letterSpacing: '-1px' }}>
-          My Documents
-        </h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+        <h1 style={{ fontSize: 36, fontWeight: 800, margin: 0, letterSpacing: '-1px' }}>My Documents</h1>
+      </div>
 
-        <button
-          className="icon-btn"
-          disabled={uploading}
-          onClick={() => fileInputRef.current?.click()}
+      {!isMobile && (
+        <div
+          onDragOver={e => { e.preventDefault(); setDragging(true) }}
+          onDragLeave={e => { e.preventDefault(); setDragging(false) }}
+          onDrop={e => { e.preventDefault(); setDragging(false); void handleUpload(e.dataTransfer.files?.[0]) }}
+          onClick={() => !uploading && fileInputRef.current?.click()}
+          style={{
+            border: `2px dashed ${dragging ? 'var(--brand)' : 'var(--line)'}`,
+            background: dragging ? 'var(--brand-soft)' : 'var(--surface)',
+            borderRadius: 18,
+            padding: 28,
+            textAlign: 'center',
+            cursor: uploading ? 'wait' : 'pointer',
+            marginBottom: 20
+          }}
         >
-          {uploading ? <LoaderCircle className="spin" size={20} /> : <Plus size={20} />}
-        </button>
-      </div>
-
-      <div
-        onDragOver={e => {
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={e => {
-          e.preventDefault()
-          setDragging(false)
-        }}
-        onDrop={e => {
-          e.preventDefault()
-          setDragging(false)
-          void handleUpload(e.dataTransfer.files?.[0])
-        }}
-        onClick={() => !uploading && fileInputRef.current?.click()}
-        style={{
-          border: `2px dashed ${dragging ? 'var(--brand)' : 'var(--line)'}`,
-          background: dragging ? 'var(--brand-soft)' : 'var(--surface)',
-          borderRadius: 18,
-          padding: 28,
-          textAlign: 'center',
-          cursor: uploading ? 'wait' : 'pointer',
-          marginBottom: 20
-        }}
-      >
-        <FolderOpen size={30} color="var(--brand)" />
-        <strong style={{ display: 'block', marginTop: 10 }}>
-          {uploading ? 'Uploading and processing...' : 'Drop a document here or click to upload'}
-        </strong>
-        <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13, marginTop: 6 }}>
-          PDF, DOCX or TXT · Maximum 10 MB
-        </span>
-      </div>
+          <FolderOpen size={30} color="var(--brand)" />
+          <strong style={{ display: 'block', marginTop: 10 }}>
+            {uploading ? 'Uploading and processing...' : 'Drop a document here or click to upload'}
+          </strong>
+          <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13, marginTop: 6 }}>
+            PDF, DOCX or TXT · Max 10 MB
+          </span>
+        </div>
+      )}
 
       {error && (
-        <div style={{
-          padding: 12,
-          borderRadius: 10,
-          background: '#FFF0F0',
-          color: 'var(--danger)',
-          marginBottom: 18
-        }}>
+        <div style={{ padding: 12, borderRadius: 10, background: '#FFF0F0', color: 'var(--danger)', marginBottom: 18 }}>
           {error}
-          <button
-            className="icon-btn"
-            style={{ float: 'right' }}
-            onClick={() => setError('')}
-          >
+          <button className="icon-btn" style={{ float: 'right' }} onClick={() => setError('')}>
             <X size={16} />
           </button>
         </div>
       )}
 
-      <div className="chips" style={{
-        display: 'flex',
-        gap: 10,
-        marginBottom: 24,
-        flexWrap: 'wrap'
-      }}>
+      <div className="chips" style={{ display: 'flex', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
         {['All', 'Course', 'Personal'].map(c => (
           <button
             key={c}
@@ -882,28 +819,49 @@ function DocumentsPage() {
         <div className="doc-list">
           {filtered.map(d => (
             <div className="doc-card" key={d.id}>
-              <div
-                className="row-icon"
-                style={{ background: '#fff0f0', color: '#DF535B' }}
+              <div 
+                className="row-icon" 
+                style={{ background: '#fff0f0', color: '#DF535B', cursor: d.url ? 'pointer' : 'default' }}
+                onClick={() => d.url && window.open(d.url, '_blank')}
               >
                 <FileText size={24} />
               </div>
 
-              <div className="row-main">
+              <div 
+                className="row-main" 
+                style={{ cursor: d.url ? 'pointer' : 'default' }}
+                onClick={() => d.url && window.open(d.url, '_blank')}
+              >
                 <strong>{d.file_name}</strong>
                 <span>
                   {typeof d.file_size === 'number' ? fmtSize(d.file_size) : 'Document'}
                   {' • '}
-                  {d.course_id ? 'Course' : 'Personal'}
+                  {d.category === 'Personal' ? 'Personal' : 'Course'}
                   {' • '}
                   {d.processing_status || 'Uploaded'}
                 </span>
               </div>
 
-              {d.processing_status === 'completed'
-                ? <span className="badge success">Ready</span>
-                : <span className="badge warn">{d.processing_status || 'Pending'}</span>
-              }
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                {d.processing_status === 'completed' ? (
+                  <span className="badge success" style={{ marginRight: 8 }}>Ready</span>
+                ) : d.processing_status === 'failed' ? (
+                  <span className="badge danger" style={{ marginRight: 8 }}>Failed</span>
+                ) : (
+                  <span className="badge warn" style={{ marginRight: 8 }}>{d.processing_status || 'Pending'}</span>
+                )}
+
+                {d.url && (
+                  <>
+                    <button className="icon-btn" title="Share" onClick={(e) => { e.stopPropagation(); handleShare(d.url!, d.file_name) }}>
+                      <Share2 size={18} />
+                    </button>
+                    <button className="icon-btn" title="Delete" onClick={(e) => { e.stopPropagation(); handleDelete(d.id, d.file_name) }} style={{ color: 'var(--danger)' }}>
+                      <Trash2 size={18} />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -922,18 +880,35 @@ function DocumentsPage() {
         style={{ display: 'none' }}
       />
 
-      <button
-        className="fab"
-        onClick={() => fileInputRef.current?.click()}
-        title="Upload Document"
-        disabled={uploading}
-      >
-        <Plus size={24} />
-      </button>
+      {isMobile && (
+        <button 
+          onClick={() => fileInputRef.current?.click()} 
+          title="Upload Document" 
+          disabled={uploading}
+          style={{
+            position: 'fixed',
+            bottom: 80,
+            right: 24,
+            width: 56,
+            height: 56,
+            borderRadius: 28,
+            background: 'var(--brand)',
+            color: 'white',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+            border: 'none',
+            zIndex: 50
+          }}
+        >
+          {uploading ? <LoaderCircle className="spin" size={24} /> : <Plus size={24} />}
+        </button>
+      )}
     </div>
   )
 }
-// QUICK TEST
+
 function QuickTestPage() {
   const [subject, setSubject] = useState<string | null>(null)
   const [i, setI] = useState(0)
@@ -1015,7 +990,6 @@ function QuickTestPage() {
   )
 }
 
-// WAKE ME UP — TIMED ALERTNESS CHALLENGE
 function WakeUpPage() {
   const [state, setState] = useState<'intro' | 'test' | 'result'>('intro')
   const [questions, setQuestions] = useState<{ q: string; o: string[]; a: number; subject: string }[]>([])
@@ -1027,6 +1001,7 @@ function WakeUpPage() {
   const [startedAt, setStartedAt] = useState(0)
   const [elapsed, setElapsed] = useState(0)
   const timerRef = useRef<number | null>(null)
+  const startRef = useRef(0)
 
   const stopTimer = () => {
     if (timerRef.current !== null) {
@@ -1039,21 +1014,14 @@ function WakeUpPage() {
     stopTimer()
     setScore(finalScore)
     setTimedOut(ranOut)
-    setElapsed(Math.max(0, Math.round((Date.now() - startedAt) / 1000)))
+    setElapsed(Math.max(0, Math.round((Date.now() - startRef.current) / 1000)))
     setState('result')
   }
 
   const startExam = () => {
     stopTimer()
-
-    const allQs = Object.entries(QUESTIONS).flatMap(([subject, qs]) =>
-      qs.map(q => ({ ...q, subject }))
-    )
-
-    const shuffled = [...allQs]
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 10)
-
+    const allQs = Object.entries(QUESTIONS).flatMap(([subject, qs]) => qs.map(q => ({ ...q, subject })))
+    const shuffled = [...allQs].sort(() => Math.random() - 0.5).slice(0, 10)
     setQuestions(shuffled)
     setCurrentQ(0)
     setScore(0)
@@ -1061,7 +1029,7 @@ function WakeUpPage() {
     setAnswered(false)
     setTimedOut(false)
     setElapsed(0)
-    setStartedAt(Date.now())
+    startRef.current = Date.now()
     setState('test')
 
     timerRef.current = window.setInterval(() => {
@@ -1071,7 +1039,7 @@ function WakeUpPage() {
           timerRef.current = null
           setTimedOut(true)
           setState('result')
-          setElapsed(Math.max(0, Math.round((Date.now() - Date.now()) / 1000)))
+          setElapsed(Math.max(0, Math.round((Date.now() - startRef.current) / 1000)))
           return 0
         }
         return previous - 1
@@ -1081,12 +1049,10 @@ function WakeUpPage() {
 
   const handleAnswer = (idx: number) => {
     if (answered || state !== 'test') return
-
     setAnswered(true)
     const correct = idx === questions[currentQ].a
     const nextScore = score + (correct ? 1 : 0)
     setScore(nextScore)
-
     window.setTimeout(() => {
       if (currentQ + 1 >= questions.length) {
         finishTest(nextScore)
@@ -1130,7 +1096,6 @@ function WakeUpPage() {
 
   if (state === 'test') {
     const q = questions[currentQ]
-
     return (
       <div className="page">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
@@ -1139,7 +1104,6 @@ function WakeUpPage() {
             {timeLeft}s
           </div>
         </div>
-
         <div className="exam-card" style={{ padding: 32, maxWidth: '100%' }}>
           <p style={{ fontSize: 12, fontWeight: 800, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 8 }}>
             {q.subject}
@@ -1167,37 +1131,23 @@ function WakeUpPage() {
   }
 
   const passed = score >= 8 && !timedOut
-
   return (
     <div className="page">
       <div className="exam-container">
         <div className="exam-card">
-          {passed
-            ? <Award size={64} color="var(--success)" style={{ marginBottom: 16 }} />
-            : <AlertCircle size={64} color="var(--danger)" style={{ marginBottom: 16 }} />
-          }
+          {passed ? <Award size={64} color="var(--success)" style={{ marginBottom: 16 }} /> : <AlertCircle size={64} color="var(--danger)" style={{ marginBottom: 16 }} />}
           <h2 className="exam-title">{passed ? 'Alertness check passed' : 'Stay focused and try again'}</h2>
           <p className="exam-desc">
-            {timedOut
-              ? 'The time limit ended before you completed the challenge.'
-              : `You completed the challenge in ${elapsed} seconds.`}
+            {timedOut ? 'The time limit ended before you completed the challenge.' : `You completed the challenge in ${elapsed} seconds.`}
           </p>
-          <div style={{
-            fontSize: 72, fontWeight: 800,
-            color: passed ? 'var(--success)' : 'var(--danger)',
-            marginBottom: 12
-          }}>
+          <div style={{ fontSize: 72, fontWeight: 800, color: passed ? 'var(--success)' : 'var(--danger)', marginBottom: 12 }}>
             {score}/10
           </div>
           <p style={{ color: 'var(--muted)', marginBottom: 28 }}>
-            {passed
-              ? 'Good work. You answered at least 8 questions correctly within the time limit.'
-              : 'You need at least 8 correct answers before time runs out.'}
+            {passed ? 'Good work. You answered at least 8 questions correctly within the time limit.' : 'You need at least 8 correct answers before time runs out.'}
           </p>
           <div style={{ display: 'flex', gap: 12 }}>
-            <button className="btn ghost" style={{ flex: 1 }} onClick={() => { stopTimer(); setState('intro') }}>
-              Back
-            </button>
+            <button className="btn ghost" style={{ flex: 1 }} onClick={() => { stopTimer(); setState('intro') }}>Back</button>
             <button className="btn" style={{ flex: 2 }} onClick={startExam}>Try again</button>
           </div>
         </div>
@@ -1206,15 +1156,12 @@ function WakeUpPage() {
   )
 }
 
-// MODULES
 function ModulesPage() {
   const { dashboard, loading } = useApp()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const q = (params.get('q') || '').toLowerCase()
-  const list = (dashboard?.courses ?? []).filter(c =>
-    !q || `${c.title} ${c.code || ''}`.toLowerCase().includes(q)
-  )
+  const list = (dashboard?.courses ?? []).filter(c => !q || `${c.title} ${c.code || ''}`.toLowerCase().includes(q))
 
   return (
     <div className="page">
@@ -1310,17 +1257,15 @@ function LessonPage() {
   if (error) return <Empty title="Could not load lesson" hint={error} />
   if (!data?.lesson) return <Loading />
 
-  const isCompleted = data.completed
-
   return (
     <div className="page">
       <button className="back" onClick={() => navigate(`/modules/${data.lesson?.course_id}`)}>
         <ArrowLeft size={16} />Back to module
       </button>
-      <PageHead 
-        title={data.lesson.title} 
+      <PageHead
+        title={data.lesson.title}
         right={
-          isCompleted ? (
+          data.completed ? (
             <span className="badge success" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px' }}>
               <Award size={16} /> Completed
             </span>
@@ -1338,7 +1283,6 @@ function LessonPage() {
   )
 }
 
-// OTHER PAGES
 function TimeTablePage() {
   return (
     <div className="page">
@@ -1366,10 +1310,7 @@ function AssignmentsPage() {
       <div className="doc-list">
         {ASSIGNMENTS.map(a => (
           <div className="doc-card" key={a.title}>
-            <div className="row-icon" style={{
-              background: a.status === 'graded' ? '#E8F8F1' : '#FFF4E5',
-              color: a.status === 'graded' ? '#159B70' : '#D98A28'
-            }}>
+            <div className="row-icon" style={{ background: a.status === 'graded' ? '#E8F8F1' : '#FFF4E5', color: a.status === 'graded' ? '#159B70' : '#D98A28' }}>
               <ClipboardList size={20} />
             </div>
             <div className="row-main"><strong>{a.title}</strong><span>{a.course} • Due {rel(a.off)}</span></div>
@@ -1511,7 +1452,6 @@ function ProfilePage() {
   )
 }
 
-// AUTHENTICATION
 type AuthFields = {
   email: string
   password: string
@@ -1628,7 +1568,6 @@ function AuthScreen({
   )
 }
 
-// ROOT APP
 function MainApp() {
   const [accessToken, setAccessToken] = useState('')
   const [sessionId, setSessionId] = useState('')
@@ -1657,8 +1596,10 @@ function MainApp() {
     try { localStorage.setItem('learnova_theme', theme) } catch { /* ignore */ }
   }, [theme])
 
-  const api = (path: string, options: RequestInit = {}) =>
-    request(path, options, accessToken, sessionId)
+  const api = useCallback(
+    (path: string, options: RequestInit = {}) => request(path, options, accessToken, sessionId),
+    [accessToken, sessionId]
+  )
 
   function saveSession(token: string, id: string) {
     sessionStorage.setItem('learnova_access_token', token)
@@ -1709,14 +1650,14 @@ function MainApp() {
     return () => { cancelled = true }
   }, [])
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     if (!accessToken || !sessionId) return
     try {
       setDashboard(await request('/api/student/dashboard', {}, accessToken, sessionId))
     } catch (e) {
       console.error(e)
     }
-  }
+  }, [accessToken, sessionId])
 
   useEffect(() => {
     if (!user || !accessToken || !sessionId) return
@@ -1735,22 +1676,11 @@ function MainApp() {
   async function handleAuth(mode: 'login' | 'register', f: AuthFields): Promise<string> {
     try {
       const body = mode === 'login'
-        ? {
-            email: f.email.trim(),
-            password: f.password,
-            deviceLabel: getDeviceLabel()
-          }
+        ? { email: f.email.trim(), password: f.password, deviceLabel: getDeviceLabel() }
         : {
-            email: f.email.trim(),
-            password: f.password,
-            displayName: f.name.trim(),
-            phoneNumber: f.phone.trim(),
-            address: f.address.trim(),
-            institution: f.institution.trim(),
-            faculty: f.faculty.trim(),
-            academicYear: f.year,
-            englishLevel: f.level,
-            deviceLabel: getDeviceLabel()
+            email: f.email.trim(), password: f.password, displayName: f.name.trim(),
+            phoneNumber: f.phone.trim(), address: f.address.trim(), institution: f.institution.trim(),
+            faculty: f.faculty.trim(), academicYear: f.year, englishLevel: f.level, deviceLabel: getDeviceLabel()
           }
 
       const result = await request(
@@ -1798,18 +1728,10 @@ function MainApp() {
   if (!user) return <AuthScreen onSubmit={handleAuth} notice={notice} />
 
   const ctx: Ctx = {
-    user,
-    dashboard,
-    loading: dashLoading,
-    api,
-    refresh,
-    logout: () => { void logout() },
-    theme,
+    user, dashboard, loading: dashLoading, api, refresh,
+    logout: () => { void logout() }, theme,
     toggleTheme: () => setTheme(t => t === 'dark' ? 'light' : 'dark'),
-    messages,
-    setMessages,
-    activeCategory,
-    setActiveCategory
+    messages, setMessages, activeCategory, setActiveCategory
   }
 
   return (
@@ -1846,4 +1768,3 @@ export default function App() {
     </BrowserRouter>
   )
 }
-
