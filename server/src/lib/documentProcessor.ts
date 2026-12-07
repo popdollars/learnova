@@ -1,6 +1,4 @@
-﻿import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const pdfParse = require("pdf-parse/lib/pdf-parse.js") as typeof import("pdf-parse");
+﻿import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import mammoth from "mammoth";
 
 export type ExtractedDocument = {
@@ -22,9 +20,25 @@ export async function extractDocumentText(
   let pageCount: number | null = null;
 
   if (mimeType === "application/pdf" || extension === "pdf") {
-    const result = await pdfParse(buffer);
-    text = result.text;
-    pageCount = result.numpages;
+    // Convert Node Buffer to Uint8Array for pdfjs-dist
+    const uint8Array = new Uint8Array(buffer);
+    
+    const loadingTask = pdfjs.getDocument({
+      data: uint8Array,
+      useSystemFonts: true,
+    });
+    
+    const pdf = await loadingTask.promise;
+    pageCount = pdf.numPages;
+    
+    let fullText = "";
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const textContent = await page.getTextContent();
+      const pageText = textContent.items.map((item: any) => item.str).join(" ");
+      fullText += pageText + "\n";
+    }
+    text = fullText;
   } else if (
     mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     extension === "docx"
@@ -78,4 +92,3 @@ export function splitDocumentIntoChunks(
 
   return chunks;
 }
-

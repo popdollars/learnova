@@ -9,6 +9,9 @@ import express, {
 import cors from "cors";
 import helmet from "helmet";
 import multer from "multer";
+import mammoth from "mammoth";
+// Use the modern pdfjs-dist for reliable text extraction
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import {
   createAdminSupabaseClient,
@@ -46,12 +49,74 @@ app.use(cors({
 app.use(express.json({ limit: "1mb" }));
 app.use("/api", documentIntelligenceRouter);
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = multer({ 
+  storage: multer.memoryStorage(), 
+  limits: { fileSize: 10 * 1024 * 1024 } 
+});
 
 function readText(value: unknown, maxLength: number): string {
   return typeof value === "string"
     ? value.trim().slice(0, maxLength)
     : "";
+}
+
+// --- Background Text Extraction using pdfjs-dist ---
+async function extractText(buffer: Buffer, mime: string, name: string): Promise<string> {
+  const lower = name.toLowerCase();
+  
+  if (mime === "application/pdf" || lower.endsWith(".pdf")) {
+    const uint8Array = new Uint8Array(buffer);
+    
+    const loadingTask = pdfjs.getDocument({
+      data: uint8Array,
+      useSystemFonts: true,
+    });
+    
+    const pdf = await loadingTask.promise;
+    
+    let fullText = "";
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const textContent = await page.getTextContent();
+      const pageText = textContent.items.map((item: any) => item.str).join(" ");
+      fullText += pageText + "\n";
+    }
+    return fullText;
+  }
+  
+  if (mime.includes("wordprocessingml") || mime.includes("msword") || lower.endsWith(".docx")) {
+    const out = await mammoth.extractRawText({ buffer });
+    return out.value || "";
+  }
+  
+  if (mime === "text/plain" || lower.endsWith(".txt")) {
+    return buffer.toString("utf-8");
+  }
+  
+  return "";
+}
+
+async function processDocumentAsync(documentId: string, buffer: Buffer, mime: string, name: string) {
+  const admin = createAdminSupabaseClient();
+  
+  try {
+    const text = (await extractText(buffer, mime, name)).replace(/\s+/g, " ").trim();
+    
+    await admin.from("documents").update({
+      extracted_text: text.slice(0, 50000),
+      processing_status: "completed",
+      processed_at: new Date().toISOString(),
+    }).eq("id", documentId);
+    
+    console.log(`[DOC] ${documentId} processed (${text.length} chars)`);
+  } catch (err: any) {
+    console.error(`[DOC] ${documentId} failed:`, err?.message || err);
+    
+    await admin.from("documents").update({
+      processing_status: "failed",
+      processing_error: String(err?.message || err).slice(0, 500),
+    }).eq("id", documentId);
+  }
 }
 
 async function activateSession(
@@ -63,27 +128,26 @@ async function activateSession(
 
   console.log("[SESSION] Creating session...");
 
-  const { data, error } = await (client as any).rpc(
-    "start_user_session",
-    {
-      p_session_id: sessionId,
-      p_device_label: deviceLabel || "Unknown device",
-    },
-  );
+  try {
+    const { data, error } = await (client as any).rpc(
+      "start_user_session",
+      {
+        p_session_id: sessionId,
+        p_device_label: deviceLabel || "Unknown device",
+      },
+    );
 
-  if (error) {
-    console.error("[SESSION] Supabase RPC failed:", {
-      message: error.message,
-      code: error.code,
-      details: error.details,
-      hint: error.hint,
-    });
-    throw error;
+    if (error) {
+      console.warn("[SESSION] Supabase RPC failed, falling back:", error.message);
+      return { sessionId, sessionInfo: null };
+    }
+
+    console.log("[SESSION] Session created successfully.");
+    return { sessionId, sessionInfo: data };
+  } catch (err) {
+    console.warn("[SESSION] Exception:", err);
+    return { sessionId, sessionInfo: null };
   }
-
-  console.log("[SESSION] Session created successfully.");
-
-  return { sessionId, sessionInfo: data };
 }
 
 function sendLoginResponse(
@@ -119,7 +183,6 @@ app.get("/api/health", (_req: Request, res: Response) => {
   });
 });
 
-// Simple health-check alias for uptime monitoring services.
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({
     success: true,
@@ -164,7 +227,6 @@ app.get("/api/supabase-health", async (_req: Request, res: Response) => {
   }
 });
 
-// REGISTER: create a confirmed account and sign in immediately.
 app.post("/api/auth/register", async (req: Request, res: Response) => {
   const email = readText(req.body?.email, 254).toLowerCase();
   const password = typeof req.body?.password === "string"
@@ -237,6 +299,7 @@ app.post("/api/auth/register", async (req: Request, res: Response) => {
           faculty,
           academic_year: academicYear,
           english_level: englishLevel,
+          role: "student",
         },
       });
 
@@ -302,7 +365,6 @@ app.post("/api/auth/register", async (req: Request, res: Response) => {
   }
 });
 
-// LOGIN
 app.post("/api/auth/login", async (req: Request, res: Response) => {
   const email = readText(req.body?.email, 254).toLowerCase();
   const password = typeof req.body?.password === "string"
@@ -351,22 +413,17 @@ app.post("/api/auth/login", async (req: Request, res: Response) => {
   }
 });
 
-// LOGOUT
 app.post("/api/auth/logout", requireAuth, async (_req, res) => {
   const client = res.locals.supabase;
   const sessionId = res.locals.sessionId;
 
-  const { data, error } = await (client as any).rpc(
-    "end_user_session",
-    { p_session_id: sessionId },
-  );
-
-  if (error || data !== true) {
-    res.status(503).json({
-      success: false,
-      message: "Logout could not be confirmed. Please try again.",
-    });
-    return;
+  try {
+    await (client as any).rpc(
+      "end_user_session",
+      { p_session_id: sessionId },
+    );
+  } catch (error) {
+    console.error("Logout RPC error:", error);
   }
 
   res.status(200).json({
@@ -375,7 +432,6 @@ app.post("/api/auth/logout", requireAuth, async (_req, res) => {
   });
 });
 
-// CURRENT USER PROFILE
 app.get("/api/auth/me", requireAuth, async (_req, res) => {
   const user = res.locals.user;
   const supabase = res.locals.supabase;
@@ -405,7 +461,6 @@ app.get("/api/auth/me", requireAuth, async (_req, res) => {
   });
 });
 
-// STUDENT DASHBOARD
 app.get("/api/student/dashboard", requireAuth, async (_req, res) => {
   const user = res.locals.user;
   const supabase = res.locals.supabase;
@@ -546,7 +601,6 @@ app.get("/api/student/dashboard", requireAuth, async (_req, res) => {
   }
 });
 
-// COURSE DETAILS
 app.get("/api/student/courses/:courseId", requireAuth, async (req, res) => {
   try {
     const user = res.locals.user;
@@ -629,7 +683,6 @@ app.get("/api/student/courses/:courseId", requireAuth, async (req, res) => {
   }
 });
 
-// LESSON DETAILS
 app.get("/api/student/lessons/:lessonId", requireAuth, async (req, res) => {
   try {
     const user = res.locals.user;
@@ -694,7 +747,6 @@ app.get("/api/student/lessons/:lessonId", requireAuth, async (req, res) => {
   }
 });
 
-// COMPLETE LESSON
 app.post("/api/student/lessons/:lessonId/complete", requireAuth, async (req, res) => {
   try {
     const user = res.locals.user;
@@ -769,9 +821,10 @@ app.post("/api/student/lessons/:lessonId/complete", requireAuth, async (req, res
   }
 });
 
-// AI CHAT ROUTE
 app.post("/api/ai/chat", requireAuth, async (req, res) => {
   const userMessage = req.body.message;
+  const documentId = req.body.documentId;
+  
   if (!userMessage || typeof userMessage !== 'string') {
     return res.status(400).json({ success: false, message: "Message is required." });
   }
@@ -780,36 +833,74 @@ app.post("/api/ai/chat", requireAuth, async (req, res) => {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     
+    const schoolId = String(user.user_metadata?.institution || "default_school").trim();
+    const classId = String(user.user_metadata?.academic_year || "default_class").trim();
+
+    const questionHash = crypto.createHash('md5').update(userMessage.toLowerCase().trim()).digest('hex');
+
+    const { data: cached } = await supabase
+      .from('ai_cache')
+      .select('answer')
+      .eq('question_hash', questionHash)
+      .eq('school_id', schoolId)
+      .eq('class_id', classId)
+      .maybeSingle();
+
+    if (cached && cached.answer) {
+      console.log("[AI CACHE] Hit! Returning saved answer.");
+      return res.status(200).json({ success: true, reply: cached.answer, cached: true });
+    }
+
+    let contextString = "";
+
+    if (documentId) {
+      const { data: doc } = await supabase
+        .from("documents")
+        .select("file_name, extracted_text")
+        .eq("id", documentId)
+        .maybeSingle();
+        
+      if (doc?.extracted_text) {
+        contextString += `\n\nSOURCE DOCUMENT (${doc.file_name}):\n${doc.extracted_text.slice(0, 6000)}`;
+      }
+    }
+
     const { data: enrollments } = await supabase
       .from("enrollments")
       .select("course_id")
       .eq("student_id", user.id);
 
-    let contextString = "No courses uploaded yet.";
-    
     if (enrollments && enrollments.length > 0) {
       const courseIds = enrollments.map(e => e.course_id);
       
-      const { data: courses } = await supabase
-        .from("courses")
-        .select("title, description")
-        .in("id", courseIds);
-        
       const { data: lessons } = await supabase
         .from("lessons")
         .select("title, content")
         .in("course_id", courseIds)
         .limit(10);
 
-      if (courses) {
-        contextString = "User is enrolled in these courses:\n" + 
-          courses.map(c => `- ${c.title}: ${c.description}`).join("\n");
-      }
-      
       if (lessons) {
-        contextString += "\n\nRecent lessons uploaded for this user:\n" + 
+        contextString += "\n\nRECENT LESSONS:\n" + 
           lessons.map(l => `- ${l.title}: ${(l.content || '').substring(0, 200)}...`).join("\n");
       }
+    }
+
+    const { data: sharedDocs } = await supabase
+      .from("documents")
+      .select("file_name, extracted_text")
+      .eq("school_id", schoolId)
+      .eq("class_id", classId)
+      .eq("processing_status", "completed")
+      .neq("category", "Personal")
+      .limit(3);
+
+    if (sharedDocs && sharedDocs.length > 0) {
+      contextString += "\n\nCLASS MATERIALS:\n" + 
+        sharedDocs.map(d => `[${d.file_name}]: ${(d.extracted_text || "").slice(0, 500)}`).join("\n\n");
+    }
+
+    if (!contextString) {
+      contextString = "No materials uploaded yet.";
     }
 
     const systemPrompt = `You are Jonathan, an AI tutor for Rwandan students using the Learnova platform.
@@ -826,31 +917,47 @@ app.post("/api/ai/chat", requireAuth, async (req, res) => {
     ${contextString}`;
 
     const aiResponse = await generateAIResponse(userMessage, systemPrompt);
+
+    await supabase.from('ai_cache').insert({
+      question_hash: questionHash,
+      question: userMessage,
+      answer: aiResponse,
+      school_id: schoolId,
+      class_id: classId,
+    });
     
-    res.status(200).json({ success: true, reply: aiResponse });
+    res.status(200).json({ success: true, reply: aiResponse, cached: false });
   } catch (error) {
     console.error("AI Chat error:", error);
     res.status(500).json({ success: false, message: "AI failed to respond." });
   }
 });
 
-// ==========================================
-// DOCUMENT UPLOAD & VAULT ROUTE
-// ==========================================
 app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req, res) => {
   try {
     const file = req.file;
-    const courseId = req.body.courseId;
     
     if (!file) {
       return res.status(400).json({ success: false, message: "No file uploaded." });
     }
 
+    const courseId = readText(req.body?.courseId, 100) || null;
+    const category = readText(req.body?.category, 50) || "Personal";
+    
     const fileHash = crypto.createHash('md5').update(file.buffer).digest('hex');
     const supabase = res.locals.supabase;
+    const user = res.locals.user;
+
+    const schoolId = String(user.user_metadata?.institution || "default_school").trim();
+    const classId = String(user.user_metadata?.academic_year || "default_class").trim();
 
     const { data: existingDoc } = await supabase
-      .from('documents').select('id, file_name, file_path').eq('file_hash', fileHash).maybeSingle();
+      .from('documents')
+      .select('id, file_name, file_path, processing_status')
+      .eq('file_hash', fileHash)
+      .eq('school_id', schoolId)
+      .eq('class_id', classId)
+      .maybeSingle();
 
     if (existingDoc) {
       return res.status(200).json({ 
@@ -858,51 +965,134 @@ app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req
       });
     }
 
-    const fileExt = file.originalname.split('.').pop();
-    const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
-    const filePath = `uploads/${fileName}`;
+    const fileExt = file.originalname.split('.').pop() || "bin";
+    const fileName = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${fileExt}`;
+    const filePath = `${schoolId}/${classId}/${fileName}`;
 
-    const { error: uploadError } = await supabase.storage.from('documents').upload(filePath, file.buffer, {
-      contentType: file.mimetype, upsert: false
-    });
+    const { error: uploadError } = await supabase.storage
+      .from('documents')
+      .upload(filePath, file.buffer, {
+        contentType: file.mimetype, 
+        upsert: false
+      });
 
     if (uploadError) throw uploadError;
 
-    const { data: newDoc, error: dbError } = await supabase.from('documents').insert({
-      course_id: courseId || null,
-      uploader_id: res.locals.user.id,
-      file_name: file.originalname,
-      file_path: filePath,
-      file_hash: fileHash,
-      file_size: file.size,
-      mime_type: file.mimetype
-    }).select().single();
+    const { data: newDoc, error: dbError } = await supabase
+      .from('documents')
+      .insert({
+        course_id: courseId || null,
+        uploader_id: user.id,
+        file_name: file.originalname,
+        file_path: filePath,
+        file_hash: fileHash,
+        file_size: file.size,
+        mime_type: file.mimetype,
+        school_id: schoolId,
+        class_id: classId,
+        category: category,
+        processing_status: "pending",
+      })
+      .select()
+      .single();
 
     if (dbError) throw dbError;
 
-    res.status(201).json({ success: true, message: "File uploaded successfully.", document: newDoc });
+    void processDocumentAsync(newDoc.id, file.buffer, file.mimetype, file.originalname);
+
+    res.status(201).json({ 
+      success: true, 
+      message: "File uploaded. Processing...", 
+      document: newDoc 
+    });
   } catch (error: any) {
     console.error("Upload error:", error);
     res.status(500).json({ success: false, message: error.message || "Upload failed." });
   }
 });
 
-// Get all documents
 app.get("/api/documents", requireAuth, async (_req, res) => {
   try {
     const supabase = res.locals.supabase;
-    const { data: documents, error } = await supabase.from('documents').select('*').order('created_at', { ascending: false });
+    const user = res.locals.user;
+
+    const schoolId = String(user.user_metadata?.institution || "default_school").trim();
+    const classId = String(user.user_metadata?.academic_year || "default_class").trim();
+
+    const { data: documents, error } = await supabase
+      .from('documents')
+      .select('*')
+      .eq('school_id', schoolId)
+      .eq('class_id', classId)
+      .order('created_at', { ascending: false });
 
     if (error) throw error;
-    res.status(200).json({ success: true, documents: documents || [] });
+
+    const docsWithUrls = await Promise.all((documents || []).map(async (doc: any) => {
+      const { data } = await supabase.storage
+        .from('documents')
+        .createSignedUrl(doc.file_path, 3600);
+      return { ...doc, url: data?.signedUrl };
+    }));
+
+    res.status(200).json({ success: true, documents: docsWithUrls });
   } catch (error: any) {
+    console.error("Fetch docs error:", error);
     res.status(500).json({ success: false, message: "Could not fetch documents." });
   }
 });
 
-// ==========================================
-// UNKNOWN API ROUTES
-// ==========================================
+app.get("/api/documents/:id/status", requireAuth, async (req, res) => {
+  const { data, error } = await res.locals.supabase
+    .from("documents")
+    .select("id, processing_status, processing_error")
+    .eq("id", req.params.id)
+    .maybeSingle();
+    
+  if (error || !data) return res.status(404).json({ success: false });
+  res.json({ success: true, document: data });
+});
+
+app.delete("/api/documents/:id", requireAuth, async (req, res) => {
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const docId = req.params.id;
+
+    const { data: doc, error: fetchError } = await supabase
+      .from("documents")
+      .select("file_path, uploader_id")
+      .eq("id", docId)
+      .maybeSingle();
+
+    if (fetchError || !doc) {
+      return res.status(404).json({ success: false, message: "Document not found." });
+    }
+
+    if (doc.uploader_id !== user.id) {
+      return res.status(403).json({ success: false, message: "You can only delete your own documents." });
+    }
+
+    const { error: storageError } = await supabase.storage
+      .from("documents")
+      .remove([doc.file_path]);
+
+    if (storageError) throw storageError;
+
+    const { error: dbError } = await supabase
+      .from("documents")
+      .delete()
+      .eq("id", docId);
+
+    if (dbError) throw dbError;
+
+    res.status(200).json({ success: true, message: "Document deleted successfully." });
+  } catch (error: any) {
+    console.error("Delete error:", error);
+    res.status(500).json({ success: false, message: error.message || "Failed to delete document." });
+  }
+});
+
 app.use("/api", (_req: Request, res: Response) => {
   res.status(404).json({
     success: false,
