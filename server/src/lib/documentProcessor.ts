@@ -1,4 +1,4 @@
-﻿import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+﻿import { extractText } from "unpdf";
 import mammoth from "mammoth";
 
 export type ExtractedDocument = {
@@ -20,35 +20,25 @@ export async function extractDocumentText(
   let pageCount: number | null = null;
 
   if (mimeType === "application/pdf" || extension === "pdf") {
-    // Convert Node Buffer to Uint8Array for pdfjs-dist
+    console.log(`[EXTRACT] Parsing PDF: ${fileName} (${buffer.length} bytes)`);
     const uint8Array = new Uint8Array(buffer);
-    
-    const loadingTask = pdfjs.getDocument({
-      data: uint8Array,
-      useSystemFonts: true,
-    });
-    
-    const pdf = await loadingTask.promise;
-    pageCount = pdf.numPages;
-    
-    let fullText = "";
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const textContent = await page.getTextContent();
-      const pageText = textContent.items.map((item: any) => item.str).join(" ");
-      fullText += pageText + "\n";
-    }
-    text = fullText;
+    const result = await extractText(uint8Array, { mergePages: true });
+    text = Array.isArray(result.text) ? result.text.join("\n") : result.text;
+    pageCount = result.totalPages;
+    console.log(`[EXTRACT] PDF result: ${text.length} chars, ${pageCount} pages`);
   } else if (
     mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     extension === "docx"
   ) {
+    console.log(`[EXTRACT] Parsing DOCX: ${fileName} (${buffer.length} bytes)`);
     const result = await mammoth.extractRawText({ buffer });
     text = result.value;
+    console.log(`[EXTRACT] DOCX result: ${text.length} chars`);
   } else if (mimeType === "text/plain" || extension === "txt") {
     text = buffer.toString("utf8");
+    console.log(`[EXTRACT] TXT result: ${text.length} chars`);
   } else {
-    throw new Error("Unsupported document. Upload PDF, DOCX, or TXT.");
+    throw new Error(`Unsupported document type: ${mimeType} / .${extension}`);
   }
 
   text = text
@@ -58,12 +48,14 @@ export async function extractDocumentText(
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  if (!text) {
-    throw new Error("No readable text found. The document may be scanned or empty.");
+  console.log(`[EXTRACT] After cleanup: ${text.length} chars`);
+
+  if (!text || text.length < 10) {
+    throw new Error(`No readable text found (got ${text.length} chars). The document may be scanned or empty.`);
   }
 
   if (text.length > MAX_TEXT_LENGTH) {
-    throw new Error("The extracted document is too large to process.");
+    throw new Error(`Document too large (${text.length} chars).`);
   }
 
   return {

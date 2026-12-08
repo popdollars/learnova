@@ -9,9 +9,6 @@ import express, {
 import cors from "cors";
 import helmet from "helmet";
 import multer from "multer";
-import mammoth from "mammoth";
-// Use the modern pdfjs-dist for reliable text extraction
-import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import {
   createAdminSupabaseClient,
@@ -22,6 +19,7 @@ import {
 import { requireAuth } from "./middleware/auth.js";
 import { generateAIResponse } from "./lib/aiRouter.js";
 import documentIntelligenceRouter from "./lib/documentIntelligence.js";
+import { extractDocumentText } from "./lib/documentProcessor.js";
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 4000);
@@ -60,57 +58,36 @@ function readText(value: unknown, maxLength: number): string {
     : "";
 }
 
-// --- Background Text Extraction using pdfjs-dist ---
-async function extractText(buffer: Buffer, mime: string, name: string): Promise<string> {
-  const lower = name.toLowerCase();
-  
-  if (mime === "application/pdf" || lower.endsWith(".pdf")) {
-    const uint8Array = new Uint8Array(buffer);
-    
-    const loadingTask = pdfjs.getDocument({
-      data: uint8Array,
-      useSystemFonts: true,
-    });
-    
-    const pdf = await loadingTask.promise;
-    
-    let fullText = "";
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const textContent = await page.getTextContent();
-      const pageText = textContent.items.map((item: any) => item.str).join(" ");
-      fullText += pageText + "\n";
-    }
-    return fullText;
-  }
-  
-  if (mime.includes("wordprocessingml") || mime.includes("msword") || lower.endsWith(".docx")) {
-    const out = await mammoth.extractRawText({ buffer });
-    return out.value || "";
-  }
-  
-  if (mime === "text/plain" || lower.endsWith(".txt")) {
-    return buffer.toString("utf-8");
-  }
-  
-  return "";
-}
-
 async function processDocumentAsync(documentId: string, buffer: Buffer, mime: string, name: string) {
   const admin = createAdminSupabaseClient();
   
+  console.log(`[DOC] >>> STARTING extraction for ${documentId}`);
+  console.log(`[DOC] File: ${name}, MIME: ${mime}, Size: ${buffer.length} bytes`);
+  
   try {
-    const text = (await extractText(buffer, mime, name)).replace(/\s+/g, " ").trim();
+    const extracted = await extractDocumentText(buffer, mime, name);
+    const text = extracted.text;
     
-    await admin.from("documents").update({
+    console.log(`[DOC] Extracted ${text.length} chars, ${extracted.pageCount || 0} pages`);
+    
+    if (!text || text.length < 10) {
+      throw new Error(`Empty extraction (${text.length} chars)`);
+    }
+    
+    const { error: updateError } = await admin.from("documents").update({
       extracted_text: text.slice(0, 50000),
       processing_status: "completed",
       processed_at: new Date().toISOString(),
     }).eq("id", documentId);
     
-    console.log(`[DOC] ${documentId} processed (${text.length} chars)`);
+    if (updateError) {
+      console.error(`[DOC] Database update failed:`, updateError);
+      throw updateError;
+    }
+    
+    console.log(`[DOC] <<< SUCCESS ${documentId}`);
   } catch (err: any) {
-    console.error(`[DOC] ${documentId} failed:`, err?.message || err);
+    console.error(`[DOC] <<< FAILED ${documentId}:`, err?.message || err);
     
     await admin.from("documents").update({
       processing_status: "failed",
@@ -933,6 +910,9 @@ app.post("/api/ai/chat", requireAuth, async (req, res) => {
   }
 });
 
+// ==========================================
+// DOCUMENT UPLOAD — AWAITS EXTRACTION
+// ==========================================
 app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req, res) => {
   try {
     const file = req.file;
@@ -998,12 +978,28 @@ app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req
 
     if (dbError) throw dbError;
 
-    void processDocumentAsync(newDoc.id, file.buffer, file.mimetype, file.originalname);
+    // CRITICAL: await instead of void so extraction finishes
+    await processDocumentAsync(newDoc.id, file.buffer, file.mimetype, file.originalname);
+
+    // Re-fetch to get the final status
+    const { data: finalDoc } = await supabase
+      .from('documents')
+      .select('*')
+      .eq('id', newDoc.id)
+      .maybeSingle();
+
+    if (finalDoc?.processing_status === 'failed') {
+      return res.status(500).json({
+        success: false,
+        message: finalDoc.processing_error || "Document processing failed.",
+        document: finalDoc,
+      });
+    }
 
     res.status(201).json({ 
       success: true, 
-      message: "File uploaded. Processing...", 
-      document: newDoc 
+      message: "File uploaded and processed.", 
+      document: finalDoc || newDoc 
     });
   } catch (error: any) {
     console.error("Upload error:", error);
@@ -1024,6 +1020,7 @@ app.get("/api/documents", requireAuth, async (_req, res) => {
       .select('*')
       .eq('school_id', schoolId)
       .eq('class_id', classId)
+      .eq('processing_status', 'completed')
       .order('created_at', { ascending: false });
 
     if (error) throw error;
