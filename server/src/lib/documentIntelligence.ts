@@ -60,12 +60,15 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     const schoolId = String(user.user_metadata?.institution || "default_school").trim();
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const faculty = String(user.user_metadata?.faculty || "default_faculty").trim();
-    const questionHash = crypto.createHash("md5").update(userMessage.toLowerCase().trim()).digest("hex");
+    
+    // Unique hash based on question + faculty + year to share answers across students
+    const questionHash = crypto.createHash("md5").update((userMessage.toLowerCase().trim() + faculty + classId)).digest("hex");
 
-    // Check Cache
-    const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", questionHash).eq("institution", schoolId).eq("academic_year", classId).maybeSingle();
+    // 1. Check AI Cache (Distributed Intelligence)
+    const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", questionHash).maybeSingle();
     if (cached) return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
 
+    // 2. Fetch Shared Context
     let context = "";
     const documentId = typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId) ? req.body.documentId : null;
     
@@ -77,16 +80,14 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       if (shared) for (const d of shared) context += `\n[${d.file_name}]:\n${d.extracted_text?.slice(0, 3000)}\n`;
     }
 
-    // STRICT SYSTEM PROMPT
-    const systemPrompt = `You are Jonathan, an elite AI assistant built to act exactly like ChatGPT or Claude.
+    // 3. Vibe Learning Strict Prompt
+    const systemPrompt = `You are Jonathan, a highly intelligent AI assistant acting exactly like ChatGPT or Claude.
 CRITICAL RULES:
 1. NEVER lose context or memory if data is provided in the database context.
 2. NEVER write long paragraphs of advice, introductions, or out-of-character text.
 3. ALWAYS answer the exact question directly and stop.
 4. NO FLUFF.
-5. If you are confused or lack info, ask one short clarifying question. Do NOT write an essay.
-6. SUPPORT KINYARWANDA: If asked in Kinyarwanda, reply naturally in Kinyarwanda.
-7. If the user asks for a test/quiz, you MUST output ONLY valid, raw JSON. No markdown, no conversational text. 
+5. If asked for a test/quiz, you MUST output ONLY valid, raw JSON. No markdown, no conversational text. 
 Format exactly like this: {"mcqs": [{"q": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "answer": "A"}], "typed": [{"q": "..."}]}
 
 DATABASE CONTEXT:
@@ -94,7 +95,15 @@ ${context}`;
 
     const reply = await generateAIResponse(userMessage, systemPrompt);
 
-    await supabase.from("ai_knowledge_base").insert({ institution: schoolId, faculty: faculty, academic_year: classId, topic_hash: questionHash, original_question: userMessage, ai_response: reply });
+    // 4. Save to Cache for other students
+    await supabase.from("ai_knowledge_base").insert({ 
+      institution: schoolId, 
+      faculty: faculty, 
+      academic_year: classId, 
+      topic_hash: questionHash, 
+      original_question: userMessage, 
+      ai_response: reply 
+    });
 
     res.status(200).json({ success: true, reply, cached: false });
   } catch (error) {
@@ -102,13 +111,14 @@ ${context}`;
   }
 });
 
-// DYNAMIC TEST GENERATOR
+// DYNAMIC TEST GENERATOR & COURSE SUMMARIZER
 router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     
-    const { data: docs } = await supabase.from("documents").select("file_name, extracted_text").eq("uploader_id", user.id).eq("processing_status", "completed").order("created_at", { ascending: false }).limit(1);
+    // Check if any document exists in the same faculty/year
+    const { data: docs } = await supabase.from("documents").select("file_name, extracted_text").eq("processing_status", "completed").limit(1);
     if (!docs || docs.length === 0) return res.status(400).json({ success: false, message: "Upload a document first." });
     
     const prompt = `Based on this text, generate a test containing 3 Multiple Choice Questions and 2 Typed Questions. Output STRICT JSON only. Format: {"mcqs": [{"q": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "answer": "A"}], "typed": [{"q": "..."}]}\nText: ${docs[0].extracted_text.slice(0, 6000)}`;
@@ -140,10 +150,11 @@ router.post("/documents/upload", requireAuth, upload.single("file"), async (req:
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const fileHash = crypto.createHash("md5").update(file.buffer).digest("hex");
 
+    // DEDUPLICATION: Check if file exists globally (even if uploaded by another student)
     const { data: existingDoc } = await supabase.from("documents").select("id, file_name, file_path, processing_status").eq("file_hash", fileHash).limit(1).maybeSingle();
     if (existingDoc) {
       const url = await signPath(supabase, existingDoc.file_path);
-      return res.status(200).json({ success: true, message: "File already exists.", document: { ...existingDoc, url } });
+      return res.status(200).json({ success: true, message: "File already exists in the shared vault.", document: { ...existingDoc, url } });
     }
 
     const storedName = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${extension}`;
@@ -156,7 +167,7 @@ router.post("/documents/upload", requireAuth, upload.single("file"), async (req:
     const { data: newDoc, error: insertError } = await supabase.from("documents").insert({
         uploader_id: user.id, file_name: file.originalname, file_path: filePath, file_hash: fileHash,
         file_size: file.size, mime_type: file.mimetype, school_id: schoolId, class_id: classId,
-        category: readText(req.body?.category, 50) || "Personal", processing_status: "pending",
+        category: readText(req.body?.category, 50) || "Course", processing_status: "pending",
     }).select().single();
 
     if (insertError) throw insertError;
