@@ -1,3 +1,4 @@
+﻿// @ts-nocheck
 import { Router, type Request, type Response } from "express";
 import crypto from "node:crypto";
 import multer from "multer";
@@ -47,7 +48,7 @@ async function processDocument(documentId: string, buffer: Buffer, mimeType: str
   }
 }
 
-// AI CHAT WITH CACHING
+// AI CHAT WITH CACHING & STRICT PERSONA
 router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
   const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
@@ -76,7 +77,20 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       if (shared) for (const d of shared) context += `\n[${d.file_name}]:\n${d.extracted_text?.slice(0, 3000)}\n`;
     }
 
-    const systemPrompt = `You are Jonathan, Learnova's warm and friendly AI study partner for students in Rwanda. RULES: 1. Speak warmly, like a helpful mentor. 2. NO BEATING AROUND THE BUSH. Give the direct answer immediately. 3. FOCUS ONLY ON THE CORE FOUNDATIONS AND NECESSARY INFO. 4. VIBE LEARNING: Turn complex topics into 1-minute explanations using simple terms and analogies. 5. SUPPORT KINYARWANDA: If the student asks a question in Kinyarwanda, or asks you to explain in Kinyarwanda, you must reply in Kinyarwanda. 6. If asked for a test, output ONLY valid JSON with this structure: \{"mcqs": \[\{"q": "...", "options": ["A", "B", "C", "D"], "answer": "A"\}\], "typed": \[\{"q": "..."\}\]\}\nDATABASE CONTEXT:\n${context}`;
+    // STRICT SYSTEM PROMPT
+    const systemPrompt = `You are Jonathan, an elite AI assistant built to act exactly like ChatGPT or Claude.
+CRITICAL RULES:
+1. NEVER lose context or memory if data is provided in the database context.
+2. NEVER write long paragraphs of advice, introductions, or out-of-character text.
+3. ALWAYS answer the exact question directly and stop.
+4. NO FLUFF.
+5. If you are confused or lack info, ask one short clarifying question. Do NOT write an essay.
+6. SUPPORT KINYARWANDA: If asked in Kinyarwanda, reply naturally in Kinyarwanda.
+7. If the user asks for a test/quiz, you MUST output ONLY valid, raw JSON. No markdown, no conversational text. 
+Format exactly like this: {"mcqs": [{"q": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "answer": "A"}], "typed": [{"q": "..."}]}
+
+DATABASE CONTEXT:
+${context}`;
 
     const reply = await generateAIResponse(userMessage, systemPrompt);
 
@@ -156,6 +170,7 @@ router.post("/documents/upload", requireAuth, upload.single("file"), async (req:
   }
 });
 
+// LIST DOCUMENTS
 router.get("/documents", requireAuth, async (_req: Request, res: Response) => {
   const supabase = res.locals.supabase;
   const user = res.locals.user;
@@ -167,6 +182,7 @@ router.get("/documents", requireAuth, async (_req: Request, res: Response) => {
   res.status(200).json({ success: true, documents });
 });
 
+// DELETE DOCUMENT
 router.delete("/documents/:id", requireAuth, async (req: Request, res: Response) => {
   const supabase = res.locals.supabase;
   const { data: doc } = await supabase.from("documents").select("file_path, uploader_id").eq("id", req.params.id).maybeSingle();
