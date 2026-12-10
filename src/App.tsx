@@ -12,7 +12,7 @@ import {
   ClipboardList, Clock, Briefcase, FolderOpen, Home, Plus, Send,
   ChevronRight, ArrowLeft, X, Moon, Sun, Eye, EyeOff, Trophy,
   Settings, Lightbulb, MoreVertical, Mic, Timer, Award, AlertCircle,
-  Trash2, Share2
+  Trash2, Share2, CheckCircle2
 } from 'lucide-react'
 import './App.css'
 import './Auth.css'
@@ -104,6 +104,7 @@ type ApiResult = {
   completed?: boolean
   document?: DocumentRecord
   documents?: DocumentRecord[]
+  test?: any
 }
 
 type DocumentRecord = {
@@ -254,7 +255,6 @@ async function request(
 const getDeviceLabel = () =>
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 'Mobile' : 'Desktop'
 
-// BULLETPROOF MOBILE CHECK
 const isMobileDevice = () => {
   if (typeof window === 'undefined') return false
   return window.innerWidth <= 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
@@ -317,12 +317,10 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
 
   async function uploadDocument(file: File) {
     const extension = file.name.split('.').pop()?.toLowerCase()
-
-    if (!['pdf', 'docx', 'txt'].includes(extension || '')) {
-      setUploadError('Please upload a PDF, DOCX or TXT file.')
+    if (!['pdf', 'docx', 'txt', 'pptx', 'xlsx'].includes(extension || '')) {
+      setUploadError('Please upload a PDF, DOCX, TXT, PPTX or XLSX file.')
       return
     }
-
     if (file.size > 10 * 1024 * 1024) {
       setUploadError('The maximum file size is 10 MB.')
       return
@@ -345,7 +343,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
         try {
           const status = await api(`/api/documents/${doc.id}/status`)
           if (status.document) doc = { ...doc, ...status.document }
-        } catch { /* keep polling */ }
+        } catch { }
       }
 
       if (doc.processing_status === 'failed') throw new Error('Document processing failed.')
@@ -353,10 +351,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
       setSelectedDocument(doc)
       setMessages(previous => [
         ...previous,
-        {
-          role: 'ai',
-          text: `I've processed "${doc.file_name}". You can now ask me questions about its contents.`
-        }
+        { role: 'ai', text: `I've processed "${doc.file_name}". You can now ask me questions about its contents.` }
       ])
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Document upload failed.')
@@ -436,7 +431,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
         {uploading && <p style={{ color: 'var(--brand)', fontSize: 12, marginBottom: 8 }}>Uploading and processing your document...</p>}
 
         <form className="chat-input" onSubmit={e => { e.preventDefault(); void send(input) }}>
-          <input ref={fileRef} type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void uploadDocument(file) }} />
+          <input ref={fileRef} type="file" accept=".pdf,.docx,.txt,.pptx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void uploadDocument(file) }} />
           <button type="button" className="icon-btn" style={{ width: 32, height: 32 }} disabled={uploading} onClick={() => fileRef.current?.click()} title="Attach a document">
             {uploading ? <LoaderCircle className="spin" size={18} /> : <Plus size={18} />}
           </button>
@@ -648,6 +643,9 @@ function DocumentsPage() {
   const [uploading, setUploading] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectionMode, setSelectionMode] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const isMobile = isMobileDevice()
 
@@ -679,7 +677,7 @@ function DocumentsPage() {
           if (status === 'failed') setError('Document processing failed.')
           return
         }
-      } catch { /* keep polling */ }
+      } catch { }
     }
   }
 
@@ -687,8 +685,8 @@ function DocumentsPage() {
     if (!file || uploading) return
 
     const extension = file.name.split('.').pop()?.toLowerCase()
-    if (!['pdf', 'docx', 'txt'].includes(extension || '')) {
-      setError('Only PDF, DOCX and TXT documents are supported.')
+    if (!['pdf', 'docx', 'txt', 'pptx', 'xlsx'].includes(extension || '')) {
+      setError('Only PDF, DOCX, TXT, PPTX and XLSX documents are supported.')
       return
     }
     if (file.size > 10 * 1024 * 1024) {
@@ -719,7 +717,7 @@ function DocumentsPage() {
 
   async function handleDelete(id: string, name: string) {
     if (!window.confirm(`Are you sure you want to delete "${name}"?`)) return
-    
+    setOpenMenuId(null)
     try {
       await api(`/api/documents/${id}`, { method: 'DELETE' })
       await loadDocuments()
@@ -729,6 +727,7 @@ function DocumentsPage() {
   }
 
   async function handleShare(url: string, name: string) {
+    setOpenMenuId(null)
     if (navigator.share) {
       try {
         await navigator.share({
@@ -736,13 +735,59 @@ function DocumentsPage() {
           text: `Check out this document from Learnova: ${name}`,
           url: url,
         })
-      } catch {
-        // User cancelled share
-      }
+      } catch { }
     } else {
       await navigator.clipboard.writeText(url)
       alert('Link copied to clipboard!')
     }
+  }
+
+  function handleView(doc: DocumentRecord) {
+    setOpenMenuId(null)
+    if (!doc.url) return
+
+    let viewerUrl = doc.url
+    const isOfficeDoc = doc.mime_type?.includes("word") || doc.mime_type?.includes("excel") || doc.mime_type?.includes("spreadsheet")
+    
+    if (isOfficeDoc) {
+      viewerUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(doc.url)}`
+    }
+    
+    window.open(viewerUrl, "_blank")
+  }
+
+  function toggleSelection(id: string) {
+    setSelectedIds(prev => 
+      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
+    )
+    setSelectionMode(true)
+  }
+
+  async function deleteSelected() {
+    if (!window.confirm(`Are you sure you want to delete ${selectedIds.length} documents?`)) return
+    try {
+      await Promise.all(selectedIds.map(id => api(`/api/documents/${id}`, { method: 'DELETE' })))
+      setSelectedIds([])
+      setSelectionMode(false)
+      await loadDocuments()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not delete selected documents.')
+    }
+  }
+
+  async function shareSelected() {
+    const selectedDocs = docs.filter(d => selectedIds.includes(d.id))
+    const urls = selectedDocs.map(d => `${d.file_name}: ${d.url}`).join('\n')
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Selected Learnova Documents', text: urls })
+      } catch { }
+    } else {
+      await navigator.clipboard.writeText(urls)
+      alert('Links copied to clipboard!')
+    }
+    setSelectedIds([])
+    setSelectionMode(false)
   }
 
   const filtered = cat === 'All'
@@ -752,12 +797,17 @@ function DocumentsPage() {
       : docs.filter(d => !!d.course_id || d.category === 'Course')
 
   return (
-    <div className="page">
+    <div className="page" style={{ paddingBottom: selectionMode ? '100px' : '0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
         <h1 style={{ fontSize: 36, fontWeight: 800, margin: 0, letterSpacing: '-1px' }}>My Documents</h1>
+        {selectionMode && (
+          <button className="btn ghost" onClick={() => { setSelectedIds([]); setSelectionMode(false) }}>
+            Cancel Selection
+          </button>
+        )}
       </div>
 
-      {!isMobile && (
+      {!isMobile && !selectionMode && (
         <div
           onDragOver={e => { e.preventDefault(); setDragging(true) }}
           onDragLeave={e => { e.preventDefault(); setDragging(false) }}
@@ -778,7 +828,7 @@ function DocumentsPage() {
             {uploading ? 'Uploading and processing...' : 'Drop a document here or click to upload'}
           </strong>
           <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13, marginTop: 6 }}>
-            PDF, DOCX or TXT · Max 10 MB
+            PDF, DOCX, TXT, PPTX or XLSX · Max 10 MB
           </span>
         </div>
       )}
@@ -792,74 +842,119 @@ function DocumentsPage() {
         </div>
       )}
 
-      <div className="chips" style={{ display: 'flex', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
-        {['All', 'Course', 'Personal'].map(c => (
-          <button
-            key={c}
-            className={`chip ${cat === c ? 'active' : ''}`}
-            onClick={() => setCat(c)}
-            style={{
-              padding: '8px 16px',
-              borderRadius: 30,
-              border: '1px solid var(--line)',
-              background: cat === c ? 'var(--brand-soft)' : 'var(--surface)',
-              color: cat === c ? 'var(--brand)' : 'var(--muted)',
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            {c}
-          </button>
-        ))}
-      </div>
+      {!selectionMode && (
+        <div className="chips" style={{ display: 'flex', gap: 10, marginBottom: 24, flexWrap: 'wrap' }}>
+          {['All', 'Course', 'Personal'].map(c => (
+            <button
+              key={c}
+              className={`chip ${cat === c ? 'active' : ''}`}
+              onClick={() => setCat(c)}
+              style={{
+                padding: '8px 16px',
+                borderRadius: 30,
+                border: '1px solid var(--line)',
+                background: cat === c ? 'var(--brand-soft)' : 'var(--surface)',
+                color: cat === c ? 'var(--brand)' : 'var(--muted)',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <Loading label="Loading documents..." />
       ) : filtered.length ? (
         <div className="doc-list">
           {filtered.map(d => (
-            <div className="doc-card" key={d.id}>
-              <div 
-                className="row-icon" 
-                style={{ background: '#fff0f0', color: '#DF535B', cursor: d.url ? 'pointer' : 'default' }}
-                onClick={() => d.url && window.open(d.url, '_blank')}
-              >
-                <FileText size={24} />
-              </div>
-
-              <div 
-                className="row-main" 
-                style={{ cursor: d.url ? 'pointer' : 'default' }}
-                onClick={() => d.url && window.open(d.url, '_blank')}
-              >
-                <strong>{d.file_name}</strong>
-                <span>
-                  {typeof d.file_size === 'number' ? fmtSize(d.file_size) : 'Document'}
-                  {' • '}
-                  {d.category === 'Personal' ? 'Personal' : 'Course'}
-                  {' • '}
-                  {d.processing_status || 'Uploaded'}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                {d.processing_status === 'completed' ? (
-                  <span className="badge success" style={{ marginRight: 8 }}>Ready</span>
-                ) : d.processing_status === 'failed' ? (
-                  <span className="badge danger" style={{ marginRight: 8 }}>Failed</span>
+            <div className="doc-card" key={d.id} style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
+                {selectionMode ? (
+                  <button onClick={() => toggleSelection(d.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                    {selectedIds.includes(d.id) ? (
+                      <CheckCircle2 size={24} color="var(--brand)" />
+                    ) : (
+                      <div style={{ width: 24, height: 24, borderRadius: '50%', border: '2px solid var(--line)' }} />
+                    )}
+                  </button>
                 ) : (
-                  <span className="badge warn" style={{ marginRight: 8 }}>{d.processing_status || 'Pending'}</span>
+                  <div className="row-icon" style={{ background: '#fff0f0', color: '#DF535B' }}>
+                    <FileText size={24} />
+                  </div>
+                )}
+                
+                <div className="row-main" onClick={() => selectionMode ? toggleSelection(d.id) : handleView(d)} style={{ cursor: 'pointer' }}>
+                  <strong>{d.file_name}</strong>
+                  <span>
+                    {typeof d.file_size === 'number' ? fmtSize(d.file_size) : 'Document'}
+                    {' • '}
+                    {d.category === 'Personal' ? 'Personal' : 'Course'}
+                    {' • '}
+                    {d.processing_status || 'Uploaded'}
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {d.processing_status === 'completed' ? (
+                  <span className="badge success">Ready</span>
+                ) : d.processing_status === 'failed' ? (
+                  <span className="badge danger">Failed</span>
+                ) : (
+                  <span className="badge warn">{d.processing_status || 'Pending'}</span>
                 )}
 
-                {d.url && (
-                  <>
-                    <button className="icon-btn" title="Share" onClick={(e) => { e.stopPropagation(); handleShare(d.url!, d.file_name) }}>
-                      <Share2 size={18} />
+                {!selectionMode && (
+                  <div style={{ position: 'relative' }}>
+                    <button 
+                      className="icon-btn" 
+                      onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === d.id ? null : d.id) }}
+                    >
+                      <MoreVertical size={20} />
                     </button>
-                    <button className="icon-btn" title="Delete" onClick={(e) => { e.stopPropagation(); handleDelete(d.id, d.file_name) }} style={{ color: 'var(--danger)' }}>
-                      <Trash2 size={18} />
-                    </button>
-                  </>
+
+                    {openMenuId === d.id && (
+                      <div style={{
+                        position: 'absolute',
+                        top: '100%',
+                        right: 0,
+                        marginTop: '4px',
+                        background: 'var(--surface)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '12px',
+                        boxShadow: '0 10px 30px rgba(0,0,0,0.1)',
+                        zIndex: 100,
+                        minWidth: '160px',
+                        overflow: 'hidden'
+                      }}>
+                        {d.url && (
+                          <button 
+                            onClick={() => handleView(d)}
+                            style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '10px 16px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)' }}
+                          >
+                            <Eye size={16} /> View
+                          </button>
+                        )}
+                        {d.url && (
+                          <button 
+                            onClick={() => handleShare(d.url!, d.file_name)}
+                            style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '10px 16px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)' }}
+                          >
+                            <Share2 size={16} /> Share
+                          </button>
+                        )}
+                        <button 
+                          onClick={() => handleDelete(d.id, d.file_name)}
+                          style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '10px 16px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--danger)' }}
+                        >
+                          <Trash2 size={16} /> Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -875,12 +970,12 @@ function DocumentsPage() {
       <input
         type="file"
         ref={fileInputRef}
-        accept=".pdf,.docx,.txt"
+        accept=".pdf,.docx,.txt,.pptx,.xlsx"
         onChange={e => void handleUpload(e.target.files?.[0])}
         style={{ display: 'none' }}
       />
 
-      {isMobile && (
+      {isMobile && !selectionMode && (
         <button 
           onClick={() => fileInputRef.current?.click()} 
           title="Upload Document" 
@@ -905,87 +1000,103 @@ function DocumentsPage() {
           {uploading ? <LoaderCircle className="spin" size={24} /> : <Plus size={24} />}
         </button>
       )}
+
+      {selectionMode && selectedIds.length > 0 && (
+        <div style={{
+          position: 'fixed',
+          bottom: 20,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          background: 'var(--ink)',
+          padding: '12px 24px',
+          borderRadius: '30px',
+          display: 'flex',
+          gap: '16px',
+          boxShadow: '0 10px 30px rgba(0,0,0,0.3)',
+          zIndex: 200
+        }}>
+          <span style={{ color: 'white', display: 'flex', alignItems: 'center' }}>
+            {selectedIds.length} selected
+          </span>
+          <button className="btn ghost" onClick={shareSelected} style={{ padding: '4px 12px', minHeight: 'auto', border: 'none', background: 'rgba(255,255,255,0.1)', color: 'white' }}>
+            <Share2 size={16} /> Share
+          </button>
+          <button className="btn danger" onClick={deleteSelected} style={{ padding: '4px 12px', minHeight: 'auto' }}>
+            <Trash2 size={16} /> Delete
+          </button>
+        </div>
+      )}
     </div>
   )
 }
 
 function QuickTestPage() {
-  const [subject, setSubject] = useState<string | null>(null)
-  const [i, setI] = useState(0)
-  const [picked, setPicked] = useState<number | null>(null)
-  const [score, setScore] = useState(0)
-  const [done, setDone] = useState(false)
-  const qs = subject ? QUESTIONS[subject] : []
+  const { api } = useApp()
+  const [test, setTest] = useState<any>(null)
+  const [loading, setLoading] = useState(false)
+  const [answers, setAnswers] = useState<any>({})
 
-  const reset = () => {
-    setSubject(null)
-    setI(0)
-    setPicked(null)
-    setScore(0)
-    setDone(false)
+  const generateTest = async () => {
+    setLoading(true)
+    try {
+      const res = await api("/api/ai/generate-test", { method: 'POST' })
+      if (res.test) setTest(res.test)
+      else alert(res.message || "Could not generate test. Upload a document first.")
+    } catch (err) {
+      console.error(err)
+      alert("Could not connect to the AI server.")
+    } finally {
+      setLoading(false)
+    }
   }
 
-  if (!subject) {
+  if (loading) return <Loading label="Generating your test... 🧠" />
+
+  if (!test) {
     return (
       <div className="page">
-        <PageHead title="Quick test" sub="Select a subject to begin." />
-        <div className="grid c2">
-          {Object.keys(QUESTIONS).map(s => (
-            <button className="card" key={s} onClick={() => setSubject(s)} style={{ cursor: 'pointer', textAlign: 'left' }}>
-              <div className="row-icon" style={{ marginBottom: 16 }}><Target size={24} /></div>
-              <h3>{s}</h3><p style={{ color: 'var(--muted)' }}>{QUESTIONS[s].length} questions</p>
-            </button>
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  if (done) {
-    return (
-      <div className="page" style={{ alignItems: 'center', marginTop: 40 }}>
-        <div className="card" style={{ textAlign: 'center', padding: 40 }}>
-          <Trophy size={48} color="var(--brand)" style={{ marginBottom: 16 }} />
-          <h2 style={{ fontSize: 32 }}>{score}/{qs.length}</h2>
-          <p style={{ color: 'var(--muted)', marginBottom: 24 }}>You scored {Math.round((score / qs.length) * 100)}%</p>
-          <button className="btn" onClick={reset}>Try Again</button>
-        </div>
-      </div>
-    )
-  }
-
-  const q = qs[i]
-
-  return (
-    <div className="page" style={{ maxWidth: 600, margin: '0 auto' }}>
-      <button className="back" onClick={reset}><ArrowLeft size={16} />Exit</button>
-      <div className="card">
-        <p style={{ fontWeight: 700, color: 'var(--brand)' }}>Question {i + 1} of {qs.length}</p>
-        <h2 style={{ fontSize: 24, margin: '16px 0 24px' }}>{q.q}</h2>
-        <div className="stack">
-          {q.o.map((o, n) => (
-            <button
-              key={o}
-              disabled={picked !== null}
-              onClick={() => { setPicked(n); if (n === q.a) setScore(s => s + 1) }}
-              className={`option ${picked !== null && n === q.a ? 'correct' : ''} ${picked === n && n !== q.a ? 'wrong' : ''}`}
-            >
-              <b>{String.fromCharCode(65 + n)}</b> {o}
-            </button>
-          ))}
-        </div>
-        <button
-          className="btn"
-          style={{ marginTop: 24, width: '100%' }}
-          disabled={picked === null}
-          onClick={() => {
-            if (i + 1 >= qs.length) setDone(true)
-            else { setI(i + 1); setPicked(null) }
-          }}
-        >
-          {i + 1 >= qs.length ? 'Finish' : 'Next'}
+        <PageHead title="Quick Test" sub="Generate a custom test based on your latest uploaded document." />
+        <button className="btn" onClick={generateTest} style={{ marginTop: 20, alignSelf: 'flex-start' }}>
+          Generate Dynamic Test
         </button>
       </div>
+    )
+  }
+
+  return (
+    <div className="page">
+      <PageHead title="Your Dynamic Test" />
+      <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginTop: "20px" }}>
+        
+        {test.mcqs?.map((mcq: any, i: number) => (
+          <div key={i} className="card">
+            <h3>{i + 1}. {mcq.q}</h3>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "16px" }}>
+              {mcq.options.map((opt: string, j: number) => (
+                <button
+                  key={j}
+                  className={`option ${answers[i] === opt ? "correct" : ""}`}
+                  onClick={() => setAnswers({ ...answers, [i]: opt })}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {test.typed?.map((tq: any, i: number) => (
+          <div key={`typed-${i}`} className="card">
+            <h3>{test.mcqs.length + i + 1}. {tq.q}</h3>
+            <textarea
+              placeholder="Type your answer here..."
+              style={{ width: "100%", minHeight: "100px", marginTop: "16px", padding: "16px", borderRadius: "12px", border: "1px solid var(--line)", background: "var(--background)" }}
+            />
+          </div>
+        ))}
+      </div>
+
+      <button className="btn" style={{ marginTop: "20px", alignSelf: 'flex-start' }}>Submit Test</button>
     </div>
   )
 }
@@ -1585,7 +1696,7 @@ function MainApp() {
     try {
       const t = localStorage.getItem('learnova_theme')
       if (t === 'dark' || t === 'light') return t
-    } catch { /* local storage may be unavailable */ }
+    } catch { }
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   })
 
@@ -1593,7 +1704,7 @@ function MainApp() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    try { localStorage.setItem('learnova_theme', theme) } catch { /* ignore */ }
+    try { localStorage.setItem('learnova_theme', theme) } catch { }
   }, [theme])
 
   const api = useCallback(

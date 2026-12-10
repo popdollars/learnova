@@ -144,8 +144,22 @@ h1, h2, h3, strong { font-family: 'Bricolage Grotesque', sans-serif; }
 .grow { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .chat-header strong { font-size: 16px; }
 .chat-header small { color: var(--muted); font-size: 12px; }
-.chat-messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
-.bubble { padding: 16px 20px; border-radius: 22px; font-size: 14px; line-height: 1.6; max-width: 88%; box-shadow: var(--shadow-sm); animation: bubblePop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+.chat-messages { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+
+/* THE FIX FOR THE CHAT BUBBLES */
+.bubble { 
+  padding: 16px 20px; 
+  border-radius: 22px; 
+  font-size: 14px; 
+  line-height: 1.6; 
+  max-width: 88%; 
+  box-shadow: var(--shadow-sm); 
+  animation: bubblePop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); 
+  word-wrap: break-word; 
+  overflow-wrap: break-word; 
+  white-space: pre-wrap; 
+}
+
 @keyframes bubblePop { from { opacity: 0; transform: scale(0.9) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
 .bubble.user { background: var(--brand); color: white; border-bottom-right-radius: 6px; align-self: flex-end; }
 .bubble.ai { background: var(--background); color: var(--ink); border-bottom-left-radius: 6px; align-self: flex-start; border: 1px solid var(--line); }
@@ -281,5 +295,33 @@ h1, h2, h3, strong { font-family: 'Bricolage Grotesque', sans-serif; }
     padding-bottom: calc(12px + env(safe-area-inset-bottom)); 
     background: var(--surface);
     border-top: 1px solid var(--line);
+  }
+
+  /* --- NEW: MOBILE DOCUMENT BUTTON FIX --- */
+  .doc-card {
+    flex-wrap: wrap; 
+    padding: 14px;
+  }
+  
+  .doc-card .row-main {
+    width: calc(100% - 64px); 
+    margin-bottom: 8px;
+  }
+
+  .doc-card > div:last-child {
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: 8px;
+    border-top: 1px dashed var(--line);
+    padding-top: 12px;
+  }
+  
+  .doc-card .icon-btn {
+    display: inline-grid !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    background: var(--background) !important;
+    border-radius: 10px;
   }
 }
