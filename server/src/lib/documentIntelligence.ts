@@ -6,7 +6,7 @@ import multer from "multer";
 import { requireAuth } from "../middleware/auth.js";
 import { createAdminSupabaseClient } from "./supabase.js";
 import { generateAIResponse } from "./aiRouter.js";
-import { extractDocumentText } from "./documentProcessor.js";
+import { extractDocumentText } from "./documentProcessor.js"; // or "./extractText.js" depending on your file name
 
 const router = Router();
 
@@ -61,14 +61,14 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const faculty = String(user.user_metadata?.faculty || "default_faculty").trim();
     
-    // Create a unique hash to save AI credits and share answers across students
+    // Unique hash to cache answers (saves credits)
     const questionHash = crypto.createHash("md5").update(userMessage.toLowerCase().trim() + faculty + classId).digest("hex");
 
-    // Check if another student asked this already
+    // 1. Check if another student asked this already
     const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", questionHash).maybeSingle();
     if (cached) return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
 
-    // Fetch context ONLY from the student's documents or shared class documents
+    // 2. Fetch context from ALL the student's recent documents
     let context = "";
     const documentId = typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId) ? req.body.documentId : null;
     
@@ -76,32 +76,42 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       const { data: doc } = await supabase.from("documents").select("file_name, extracted_text").eq("id", documentId).maybeSingle();
       if (doc?.extracted_text) context += `\n\nDOCUMENT (${doc.file_name}):\n${doc.extracted_text.slice(0, 8000)}`;
     } else {
-      const { data: shared } = await supabase.from("documents").select("file_name, extracted_text").eq("school_id", schoolId).eq("class_id", classId).eq("processing_status", "completed").limit(3);
+      // Fetch up to 15 of the most recent documents (no more hard limits stopping the AI from seeing new files)
+      const { data: shared } = await supabase
+        .from("documents")
+        .select("file_name, extracted_text")
+        .eq("school_id", schoolId)
+        .eq("class_id", classId)
+        .eq("processing_status", "completed")
+        .order("created_at", { ascending: false })
+        .limit(15);
+
       if (shared) {
         for (const d of shared) {
-          if (d.extracted_text) context += `\n[${d.file_name}]:\n${d.extracted_text.slice(0, 3000)}\n`;
+          if (d.extracted_text) {
+            context += `\n[${d.file_name}]:\n${d.extracted_text.slice(0, 4000)}\n`;
+          }
         }
       }
     }
 
-    // THE ULTIMATE "VIBE LEARNING" PROMPT
+    // 3. The Ultimate Strict "Vibe Learning" Prompt
     const systemPrompt = `You are Jonathan, a calm, highly intelligent, and friendly study partner for university students in Rwanda. 
 
 CRITICAL RULES YOU MUST NEVER BREAK:
-1. NO LONG PARAGRAPHS. If the user asks a simple question (e.g., "Did you get the notes?"), answer "Yes" or "No" and STOP. Do not write a tutorial.
-2. FOCUS STRICTLY ON THE USER'S REQUEST. Do not generate code or essays unless explicitly asked to.
+1. NO LONG PARAGRAPHS. If the user asks a simple question, answer directly and STOP.
+2. FOCUS STRICTLY ON THE USER'S REQUEST. Do not generate code or essays unless explicitly asked.
 3. NO HALLUCINATION. Base your answers ONLY on the documents provided in the CONTEXT below. If the answer is not in the context, say "I don't see that in the notes you uploaded."
-4. VIBE LEARNING: You are teaching beginners. Explain things like a peer, using simple, everyday English. If you use an analogy, make sure it is relatable to Rwandan life (e.g., comparing a database to a Rwandan market).
-5. RWANDAN CONTEXT: Always tie your answers to the Rwandan curriculum and local context. 
-6. BE HUMAN: Act like a supportive mentor. Never sound like a robot or a search engine.
-7. NO BOUNDARIES: If the user wants to talk about personal issues or stress, be empathetic and supportive, like a good friend.
+4. VIBE LEARNING: You are teaching beginners. Explain things like a peer, using simple, everyday English. Use relatable analogies.
+5. RWANDAN CONTEXT & KINYARWANDA: If the user asks a question in Kinyarwanda, you MUST reply in Kinyarwanda. Even if the notes are in English, translate the concepts to Kinyarwanda.
+6. BE HUMAN: Act like a supportive mentor.
 
 CONTEXT FROM STUDENT'S DOCUMENTS:
 ${context || "No documents uploaded yet."}`;
 
     const reply = await generateAIResponse(userMessage, systemPrompt);
 
-    // Save to cache for other students
+    // 4. Save to cache for other students
     await supabase.from("ai_knowledge_base").insert({ 
       institution: schoolId, faculty: faculty, academic_year: classId, 
       topic_hash: questionHash, original_question: userMessage, ai_response: reply 
@@ -109,6 +119,7 @@ ${context || "No documents uploaded yet."}`;
 
     res.status(200).json({ success: true, reply, cached: false });
   } catch (error) {
+    console.error("AI Chat error:", error);
     res.status(500).json({ success: false, message: "AI failed to respond." });
   }
 });
