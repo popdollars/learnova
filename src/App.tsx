@@ -5,7 +5,7 @@ import {
 } from 'react'
 import {
   BrowserRouter, Routes, Route, NavLink, Navigate,
-  useNavigate, useLocation, useParams, useSearchParams
+  useNavigate, useLocation, useParams
 } from 'react-router-dom'
 import {
   GraduationCap, BookOpen, CalendarDays, BrainCircuit, Search,
@@ -13,10 +13,14 @@ import {
   ClipboardList, Clock, Briefcase, FolderOpen, Home, Plus, Send,
   ChevronRight, ArrowLeft, X, Moon, Sun, Eye, EyeOff, Trophy,
   Settings, Lightbulb, MoreVertical, Mic, Timer, Award, AlertCircle,
-  Trash2, Share2, CheckCircle2
+  Trash2, Share2, CheckCircle2, Sparkles, Shield
 } from 'lucide-react'
 import './App.css'
 import './Auth.css'
+
+import VibeClassroom from './pages/VibeClassroom'
+import AdminDashboard from './pages/AdminDashboard'
+import MyClass from './pages/MyClass'
 
 const API_URL = (
   import.meta.env.VITE_API_URL ||
@@ -69,6 +73,30 @@ type DashboardCourse = {
   level?: string | null
 }
 
+type DocumentRecord = {
+  id: string
+  file_name: string
+  file_path?: string
+  file_size?: number
+  mime_type?: string
+  course_id?: string | null
+  category?: string
+  processing_status?: string
+  processing_error?: string
+  created_at?: string
+  url?: string
+  ai_course_title?: string
+  ai_subject?: string
+  ai_summary?: string
+  course_code?: string | null
+  program?: string | null
+  faculty?: string | null
+  year_level?: string | null
+  institution?: string | null
+  tags?: string[]
+  confirmed?: boolean
+}
+
 type CourseLesson = {
   id: string
   course_id: string
@@ -94,6 +122,7 @@ type ApiResult = {
   success?: boolean
   message?: string
   reply?: string
+  lesson?: any
   user?: { id: string; email?: string; metadata?: StudentMetadata }
   profile?: { display_name?: string; role?: string; avatar_url?: string | null }
   summary?: any
@@ -101,25 +130,11 @@ type ApiResult = {
   academic_records?: AcademicRecord[]
   course?: DashboardCourse
   lessons?: CourseLesson[]
-  lesson?: CourseLesson
   completed?: boolean
   document?: DocumentRecord
   documents?: DocumentRecord[]
   test?: any
-}
-
-type DocumentRecord = {
-  id: string
-  file_name: string
-  file_path?: string
-  file_size?: number
-  mime_type?: string
-  course_id?: string | null
-  category?: string
-  processing_status?: string
-  processing_error?: string
-  created_at?: string
-  url?: string
+  cached?: boolean
 }
 
 type Msg = { role: 'user' | 'ai'; text: string; isJson?: boolean; jsonData?: any }
@@ -161,16 +176,8 @@ const greetingForTime = () => {
   const hour = new Date().getHours()
   if (hour < 12) return { greeting: 'Good morning', prompt: 'Ready to make today count?' }
   if (hour < 17) return { greeting: 'Good afternoon', prompt: 'What would you like to work on?' }
-  if (hour < 21) return { greeting: 'Good evening', prompt: 'Let\'s make some progress before the day ends.' }
-  return { greeting: 'Hello', prompt: 'Taking a late study session? What\'s on your mind?' }
-}
-
-const TIMETABLE: Record<string, { t: string; n: string; r: string }[]> = {
-  Monday: [{ t: '09:00', n: 'Mathematics', r: 'Room 204' }, { t: '13:00', n: 'English', r: 'Room 101' }],
-  Tuesday: [{ t: '11:00', n: 'Physics Lab', r: 'Lab 3' }],
-  Wednesday: [{ t: '10:00', n: 'English', r: 'Room 101' }, { t: '14:00', n: 'Mathematics', r: 'Room 204' }],
-  Thursday: [{ t: '14:00', n: 'Biology', r: 'Room 305' }],
-  Friday: [{ t: '09:00', n: 'History', r: 'Room 102' }, { t: '11:30', n: 'Physics', r: 'Room 210' }]
+  if (hour < 21) return { greeting: 'Good evening', prompt: "Let's make some progress before the day ends." }
+  return { greeting: 'Hello', prompt: "Taking a late study session? What's on your mind?" }
 }
 
 const ASSIGNMENTS = [
@@ -199,10 +206,7 @@ async function request(
   token?: string,
   session?: string
 ): Promise<ApiResult> {
-  if (!API_URL) {
-    throw new Error('The production API URL is missing. Set VITE_API_URL in your frontend deployment settings.')
-  }
-
+  if (!API_URL) throw new Error('The production API URL is missing.')
   const headers = new Headers(options.headers)
   if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
@@ -212,7 +216,7 @@ async function request(
   try {
     response = await fetch(`${API_URL}${path}`, { ...options, headers })
   } catch {
-    throw new Error('Could not connect to Learnova server. Check your internet connection or server status.')
+    throw new Error('Could not connect to Learnova server.')
   }
 
   const result = (await response.json().catch(() => ({}))) as ApiResult
@@ -254,9 +258,22 @@ const Loading = ({ label = 'Loading…' }: { label?: string }) => (
 )
 
 const Empty = ({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) => (
-  <div className="empty" style={{ padding: 40, textAlign: 'center', border: '2px dashed var(--line)', borderRadius: 24, background: 'var(--surface)' }}>
-    <strong>{title}</strong>
-    {hint && <span>{hint}</span>}
+  <div
+    className="empty"
+    style={{
+      padding: 48,
+      textAlign: 'center',
+      border: '2px dashed var(--line)',
+      borderRadius: 24,
+      background: 'var(--surface)',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: 8,
+    }}
+  >
+    <strong style={{ display: 'block', fontSize: 18 }}>{title}</strong>
+    {hint && <span style={{ display: 'block', color: 'var(--muted)', fontSize: 14 }}>{hint}</span>}
     {action}
   </div>
 )
@@ -280,6 +297,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
   const [selectedDocument, setSelectedDocument] = useState<DocumentRecord | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const navigate = useNavigate()
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -321,7 +339,12 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
       setSelectedDocument(doc)
       setMessages(previous => [
         ...previous,
-        { role: 'ai', text: `I've processed "${doc.file_name}". You can now ask me questions about its contents.` }
+        {
+          role: 'ai',
+          text: result.cached
+            ? `"${doc.file_name}" was already in the library — loaded the saved version.`
+            : `I've processed "${doc.file_name}". You can now ask me questions about its contents.`
+        }
       ])
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Document upload failed.')
@@ -363,7 +386,7 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
         ...previous,
         {
           role: 'ai',
-          text: isJson ? "Here is your generated test. You can take it below." : (result.reply || 'Sorry, I could not process that.'),
+          text: isJson ? 'Here is your generated test. You can take it below.' : (result.reply || 'Sorry, I could not process that.'),
           isJson,
           jsonData
         }
@@ -376,6 +399,11 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
     } finally {
       setTyping(false)
     }
+  }
+
+  const handleTakeTest = (jsonData: any) => {
+    localStorage.setItem('learnova_pending_test', JSON.stringify(jsonData))
+    navigate('/quick-test')
   }
 
   return (
@@ -392,12 +420,16 @@ function ChatPanel({ full, onClose }: { full?: boolean; onClose?: () => void }) 
       <div className="chat-messages">
         {messages.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <span>{m.text}</span>
+            <span style={{ whiteSpace: 'pre-wrap', wordWrap: 'break-word' }}>{m.text}</span>
             {m.isJson && m.jsonData && (
-              <div style={{ marginTop: 10, background: 'var(--brand)', color: 'white', padding: '10px 16px', borderRadius: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                onClick={() => handleTakeTest(m.jsonData)}
+                className="btn"
+                style={{ marginTop: 10, background: 'var(--brand)', color: 'white', padding: '10px 16px', borderRadius: 12, display: 'flex', alignItems: 'center', gap: 10, border: 'none', width: 'fit-content', cursor: 'pointer' }}
+              >
                 <Target size={18} />
-                <span style={{ fontWeight: 700, fontSize: 13 }}>Test Generated Successfully</span>
-              </div>
+                <span style={{ fontWeight: 700, fontSize: 13 }}>Take Test Now</span>
+              </button>
             )}
           </div>
         ))}
@@ -451,6 +483,8 @@ function AppLayout({ children }: { children: ReactNode }) {
   const name = user.display_name || user.email.split('@')[0] || 'Student'
   const isHome = location.pathname === '/'
   const isAI = location.pathname === '/ai-tutor'
+  const isAdmin = location.pathname.startsWith('/admin')
+  const isClassroom = location.pathname.startsWith('/modules')
 
   useEffect(() => {
     setMenu(false)
@@ -462,111 +496,127 @@ function AppLayout({ children }: { children: ReactNode }) {
     return () => document.body.classList.remove('ai-full-mode')
   }, [isAI])
 
+  useEffect(() => {
+    document.body.classList.toggle('classroom-full-mode', isClassroom)
+    return () => document.body.classList.remove('classroom-full-mode')
+  }, [isClassroom])
+
+  if (isAdmin) return <>{children}</>
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isClassroom ? 'in-classroom' : ''}`}>
       {menu && <div className="overlay" onClick={() => setMenu(false)} />}
 
-      <aside className={`sidebar ${menu ? 'open' : ''}`}>
-        <div className="brand">
-          <div className="brand-icon"><GraduationCap size={22} /></div>
-          <strong>Learnova</strong>
-        </div>
+      {!isClassroom && (
+        <aside className={`sidebar ${menu ? 'open' : ''}`}>
+          <div className="brand">
+            <div className="brand-icon"><GraduationCap size={22} /></div>
+            <strong>Learnova</strong>
+          </div>
 
-        <nav className="nav-group">
-          <div className="nav-label">Learn</div>
-          {[
-            { label: 'Home', path: '/', icon: Home },
-            { label: 'Modules', path: '/modules', icon: BookOpen },
-            { label: 'Quick Test', path: '/quick-test', icon: Target },
-            { label: 'Explore', path: '/explore', icon: Compass },
-            { label: 'My Documents', path: '/documents', icon: FolderOpen }
-          ].map(i => (
-            <NavLink key={i.path} to={i.path} end={i.path === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-              <i.icon size={20} /><span>{i.label}</span>
-            </NavLink>
-          ))}
-        </nav>
+          <nav className="nav-group">
+            <div className="nav-label">Learn</div>
+            {[
+              { label: 'Home', path: '/', icon: Home },
+              { label: 'My Class', path: '/modules', icon: BookOpen },
+              { label: 'Quick Test', path: '/quick-test', icon: Target },
+              { label: 'Explore', path: '/explore', icon: Compass },
+              { label: 'My Documents', path: '/documents', icon: FolderOpen }
+            ].map(i => (
+              <NavLink key={i.path} to={i.path} end={i.path === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <i.icon size={20} /><span>{i.label}</span>
+              </NavLink>
+            ))}
+          </nav>
 
-        <nav className="nav-group">
-          <div className="nav-label">Plan</div>
-          {[
-            { label: 'Time Table', path: '/timetable', icon: CalendarDays },
-            { label: 'Assignments', path: '/assignments', icon: ClipboardList },
-            { label: 'Upcoming', path: '/upcoming', icon: Clock },
-            { label: 'Academic Records', path: '/records', icon: FileText }
-          ].map(i => (
-            <NavLink key={i.path} to={i.path} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-              <i.icon size={20} /><span>{i.label}</span>
-            </NavLink>
-          ))}
-        </nav>
+          <nav className="nav-group">
+            <div className="nav-label">Plan</div>
+            {[
+              { label: 'Time Table', path: '/timetable', icon: CalendarDays },
+              { label: 'Assignments', path: '/assignments', icon: ClipboardList },
+              { label: 'Upcoming', path: '/upcoming', icon: Clock },
+              { label: 'Academic Records', path: '/records', icon: FileText }
+            ].map(i => (
+              <NavLink key={i.path} to={i.path} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <i.icon size={20} /><span>{i.label}</span>
+              </NavLink>
+            ))}
+          </nav>
 
-        <nav className="nav-group">
-          <div className="nav-label">Support</div>
-          {[
-            { label: 'Work With Me', path: '/work-with-me', icon: Briefcase },
-            { label: 'Notifications', path: '/notifications', icon: Bell }
-          ].map(i => (
-            <NavLink key={i.path} to={i.path} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-              <i.icon size={20} /><span>{i.label}</span>
-            </NavLink>
-          ))}
-        </nav>
+          <nav className="nav-group">
+            <div className="nav-label">Support</div>
+            {[
+              { label: 'Work With Me', path: '/work-with-me', icon: Briefcase },
+              { label: 'Notifications', path: '/notifications', icon: Bell },
+              { label: 'Admin', path: '/admin', icon: Shield }
+            ].map(i => (
+              <NavLink key={i.path} to={i.path} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <i.icon size={20} /><span>{i.label}</span>
+              </NavLink>
+            ))}
+          </nav>
 
-        <div className="sidebar-bottom">
-          <button className="profile-mini" onClick={() => navigate('/profile')}>
-            <span className="avatar">{initialsOf(name)}</span>
-            <span className="profile-info"><strong>{name}</strong><span>{user.role}</span></span>
-            <Settings size={20} color="var(--muted)" />
-          </button>
-        </div>
-      </aside>
+          <div className="sidebar-bottom">
+            <button className="profile-mini" onClick={() => navigate('/profile')}>
+              <span className="avatar">{initialsOf(name)}</span>
+              <span className="profile-info"><strong>{name}</strong><span>{user.role}</span></span>
+              <Settings size={20} color="var(--muted)" />
+            </button>
+          </div>
+        </aside>
+      )}
 
       <div className="main-wrapper">
         <div className="center-panel">
-          <header className="topbar">
-            <button className="icon-btn menu-btn" onClick={() => setMenu(true)}><Menu size={24} /></button>
-            <div className="header-search">
-              <div className="search">
-                <Search size={20} />
-                <input
-                  placeholder="Search your learning..."
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') navigate(`/modules?q=${encodeURIComponent(e.currentTarget.value)}`)
-                  }}
-                />
-                <Mic size={20} />
+          {!isClassroom && (
+            <header className="topbar">
+              <button className="icon-btn menu-btn" onClick={() => setMenu(true)}><Menu size={24} /></button>
+              <div className="header-search">
+                <div className="search">
+                  <Search size={20} />
+                  <input
+                    placeholder="Search your learning..."
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') navigate(`/modules?q=${encodeURIComponent(e.currentTarget.value)}`)
+                    }}
+                  />
+                  <Mic size={20} />
+                </div>
               </div>
-            </div>
-            <div className="topbar-actions">
-              <button className="icon-btn" onClick={toggleTheme}>
-                {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
-              </button>
-              <button className="header-avatar" onClick={() => navigate('/profile')}>{initialsOf(name)}</button>
-            </div>
-          </header>
+              <div className="topbar-actions">
+                <button className="icon-btn" onClick={toggleTheme}>
+                  {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+                </button>
+                <button className="header-avatar" onClick={() => navigate('/profile')}>{initialsOf(name)}</button>
+              </div>
+            </header>
+          )}
 
           <main className="content">
             {isAI ? <div className="ai-full-page" style={{ height: 'calc(100vh - 76px)', padding: 0 }}><ChatPanel full /></div> : children}
           </main>
         </div>
 
-        <aside className="ai-panel">
-          <ChatPanel />
-        </aside>
+        {!isClassroom && !isAI && (
+          <aside className="ai-panel">
+            <ChatPanel />
+          </aside>
+        )}
       </div>
 
-      <nav className="bottom-nav">
-        <button className={`bn-item ${isHome ? 'active' : ''}`} onClick={() => navigate('/')}>
-          <Home size={24} /><span>Home</span>
-        </button>
-        <NavLink to="/ai-tutor" className={({ isActive }) => `bn-item ${isActive ? 'active' : ''}`}>
-          <BrainCircuit size={24} /><span>AI</span>
-        </NavLink>
-        <NavLink to="/documents" className={({ isActive }) => `bn-item ${isActive ? 'active' : ''}`}>
-          <FolderOpen size={24} /><span>Docs</span>
-        </NavLink>
-      </nav>
+      {!isClassroom && (
+        <nav className="bottom-nav">
+          <button className={`bn-item ${isHome ? 'active' : ''}`} onClick={() => navigate('/')}>
+            <Home size={24} /><span>Home</span>
+          </button>
+          <NavLink to="/ai-tutor" className={({ isActive }) => `bn-item ${isActive ? 'active' : ''}`}>
+            <BrainCircuit size={24} /><span>AI</span>
+          </NavLink>
+          <NavLink to="/documents" className={({ isActive }) => `bn-item ${isActive ? 'active' : ''}`}>
+            <FolderOpen size={24} /><span>Docs</span>
+          </NavLink>
+        </nav>
+      )}
     </div>
   )
 }
@@ -590,7 +640,7 @@ function HomePage() {
       <div className="home-tiles">
         <button className="home-tile tile-modules" onClick={() => navigate('/modules')}>
           <span className="tile-icon"><BookOpen size={24} color="#182238" /></span>
-          <strong>Courses</strong>
+          <strong>My Class</strong>
         </button>
         <button className="home-tile tile-test" onClick={() => navigate('/quick-test')}>
           <span className="tile-icon"><Lightbulb size={24} color="#fff" /></span>
@@ -640,6 +690,7 @@ function DocumentsPage() {
   const [uploading, setUploading] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [selectionMode, setSelectionMode] = useState(false)
@@ -693,6 +744,7 @@ function DocumentsPage() {
 
     setUploading(true)
     setError('')
+    setNotice('')
 
     try {
       const formData = new FormData()
@@ -702,8 +754,12 @@ function DocumentsPage() {
       const result = await api('/api/documents/upload', { method: 'POST', body: formData })
       if (!result.document?.id) throw new Error(result.message || 'The document could not be uploaded.')
 
+      if (result.cached) {
+        setNotice(`"${result.document.file_name}" was already saved — reused the existing processed version.`)
+      }
+
       await loadDocuments()
-      void pollStatus(result.document.id)
+      if (result.document.processing_status !== 'completed') void pollStatus(result.document.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Document upload failed.')
     } finally {
@@ -753,17 +809,17 @@ function DocumentsPage() {
     if (!doc.url) return
 
     let viewerUrl = doc.url
-    const isOfficeDoc = doc.mime_type?.includes("word") || doc.mime_type?.includes("excel") || doc.mime_type?.includes("spreadsheet")
-    
+    const isOfficeDoc = doc.mime_type?.includes('word') || doc.mime_type?.includes('excel') || doc.mime_type?.includes('spreadsheet')
+
     if (isOfficeDoc) {
       viewerUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(doc.url)}`
     }
-    
-    window.open(viewerUrl, "_blank")
+
+    window.open(viewerUrl, '_blank')
   }
 
   function toggleSelection(id: string) {
-    setSelectedIds(prev => 
+    setSelectedIds(prev =>
       prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
     )
     setSelectionMode(true)
@@ -784,12 +840,12 @@ function DocumentsPage() {
   async function shareSelected() {
     const selectedDocs = docs.filter(d => selectedIds.includes(d.id))
     if (!selectedDocs.length) return
-    
+
     const doc = selectedDocs[0]
     if (doc.url) {
-       await handleShare(doc)
+      await handleShare(doc)
     } else {
-       alert("No links available to share.")
+      alert('No links available to share.')
     }
     setSelectedIds([])
     setSelectionMode(false)
@@ -812,6 +868,13 @@ function DocumentsPage() {
         )}
       </div>
 
+      {notice && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderRadius: 10, background: 'var(--brand-soft)', color: 'var(--brand)', marginBottom: 16, fontSize: 13 }}>
+          <CheckCircle2 size={16} /><span style={{ flex: 1 }}>{notice}</span>
+          <button className="icon-btn" onClick={() => setNotice('')}><X size={14} /></button>
+        </div>
+      )}
+
       {!isMobile && !selectionMode && (
         <div
           onDragOver={e => { e.preventDefault(); setDragging(true) }}
@@ -833,7 +896,7 @@ function DocumentsPage() {
             {uploading ? 'Uploading and processing...' : 'Drop a document here or click to upload'}
           </strong>
           <span style={{ display: 'block', color: 'var(--muted)', fontSize: 13, marginTop: 6 }}>
-            PDF, DOCX, TXT, PPTX or XLSX · Max 10 MB
+            PDF, DOCX, TXT, PPTX or XLSX · Max 10 MB · Duplicates are reused from the library
           </span>
         </div>
       )}
@@ -890,7 +953,7 @@ function DocumentsPage() {
                     <FileText size={24} />
                   </div>
                 )}
-                
+
                 <div className="row-main" onClick={() => selectionMode ? toggleSelection(d.id) : handleView(d)} style={{ cursor: 'pointer', minWidth: 0, flex: 1 }}>
                   <strong style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.file_name}</strong>
                   <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
@@ -914,8 +977,8 @@ function DocumentsPage() {
 
                 {!selectionMode && (
                   <div style={{ position: 'relative' }}>
-                    <button 
-                      className="icon-btn" 
+                    <button
+                      className="icon-btn"
                       onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === d.id ? null : d.id) }}
                     >
                       <MoreVertical size={20} />
@@ -936,7 +999,7 @@ function DocumentsPage() {
                         overflow: 'hidden'
                       }}>
                         {d.url && (
-                          <button 
+                          <button
                             onClick={() => handleView(d)}
                             style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '10px 16px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)' }}
                           >
@@ -944,14 +1007,14 @@ function DocumentsPage() {
                           </button>
                         )}
                         {d.url && (
-                          <button 
+                          <button
                             onClick={() => handleShare(d)}
                             style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '10px 16px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)' }}
                           >
                             <Share2 size={16} /> Share
                           </button>
                         )}
-                        <button 
+                        <button
                           onClick={() => handleDelete(d.id, d.file_name)}
                           style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', padding: '10px 16px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'var(--danger)' }}
                         >
@@ -981,9 +1044,9 @@ function DocumentsPage() {
       />
 
       {isMobile && !selectionMode && (
-        <button 
-          onClick={() => fileInputRef.current?.click()} 
-          title="Upload Document" 
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          title="Upload Document"
           disabled={uploading}
           style={{
             position: 'fixed',
@@ -1037,11 +1100,34 @@ function DocumentsPage() {
 
 function QuickTestPage() {
   const { api } = useApp()
+  const navigate = useNavigate()
   const [test, setTest] = useState<any>(null)
   const [loading, setLoading] = useState(false)
   const [answers, setAnswers] = useState<any>({})
   const [submitted, setSubmitted] = useState(false)
   const [score, setScore] = useState(0)
+  const [history, setHistory] = useState<any[]>([])
+  const [contextCourseId, setContextCourseId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const pending = localStorage.getItem('learnova_pending_test')
+    if (pending) {
+      try {
+        setTest(JSON.parse(pending))
+        localStorage.removeItem('learnova_pending_test')
+      } catch { }
+    }
+    const storedHistory = localStorage.getItem('learnova_test_history')
+    if (storedHistory) {
+      try {
+        setHistory(JSON.parse(storedHistory))
+      } catch { }
+    }
+    try {
+      const ctx = JSON.parse(localStorage.getItem('learnova_pending_test_context') || 'null')
+      if (ctx?.courseId) setContextCourseId(ctx.courseId)
+    } catch { }
+  }, [])
 
   const generateTest = async () => {
     setLoading(true)
@@ -1050,12 +1136,21 @@ function QuickTestPage() {
     setScore(0)
     setAnswers({})
     try {
-      const res = await api("/api/ai/generate-test", { method: 'POST' })
-      if (res.test) setTest(res.test)
-      else alert(res.message || "Could not generate test. Upload a document first.")
+      const res = await api('/api/ai/generate-test', {
+        method: 'POST',
+        body: JSON.stringify({ courseId: contextCourseId || undefined }),
+      })
+      if (res.test) {
+        setTest(res.test)
+        const newHistory = [res.test, ...history].slice(0, 10)
+        setHistory(newHistory)
+        localStorage.setItem('learnova_test_history', JSON.stringify(newHistory))
+      } else {
+        alert(res.message || 'Could not generate test. Upload a document first.')
+      }
     } catch (err) {
       console.error(err)
-      alert("Could not connect to the AI server.")
+      alert('Could not connect to the AI server.')
     } finally {
       setLoading(false)
     }
@@ -1070,6 +1165,29 @@ function QuickTestPage() {
     })
     setScore(currentScore)
     setSubmitted(true)
+
+    try {
+      const ctx = JSON.parse(localStorage.getItem('learnova_pending_test_context') || 'null')
+      const courseId = ctx?.courseId
+      if (courseId) {
+        localStorage.setItem(`learnova_last_test_${courseId}`, JSON.stringify({
+          score: currentScore,
+          total: test.mcqs.length,
+          at: Date.now(),
+        }))
+      }
+    } catch { }
+  }
+
+  const backToClass = () => {
+    try {
+      const ctx = JSON.parse(localStorage.getItem('learnova_pending_test_context') || 'null')
+      if (ctx?.courseId) {
+        navigate(`/modules/${encodeURIComponent(ctx.courseId)}`)
+        return
+      }
+    } catch { }
+    setTest(null)
   }
 
   if (loading) return <Loading label="Generating your test... 🧠" />
@@ -1081,6 +1199,26 @@ function QuickTestPage() {
         <button className="btn" onClick={generateTest} style={{ marginTop: 20, alignSelf: 'flex-start' }}>
           Generate Dynamic Test
         </button>
+
+        {history.length > 0 && (
+          <div style={{ marginTop: 40 }}>
+            <h3>Test History</h3>
+            <div className="grid c2" style={{ marginTop: 16 }}>
+              {history.map((h, i) => (
+                <button
+                  key={i}
+                  className="card"
+                  onClick={() => { setTest(h); setAnswers({}); setSubmitted(false); setScore(0) }}
+                  style={{ textAlign: 'left', cursor: 'pointer' }}
+                >
+                  <div className="row-icon"><FileText size={20} /></div>
+                  <strong>Generated Test {i + 1}</strong>
+                  <p style={{ color: 'var(--muted)' }}>{h.mcqs?.length || 0} Questions</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     )
   }
@@ -1092,7 +1230,10 @@ function QuickTestPage() {
           <Trophy size={48} color="var(--brand)" style={{ marginBottom: 16 }} />
           <h2 style={{ fontSize: 32 }}>{score}/{test.mcqs.length}</h2>
           <p style={{ color: 'var(--muted)', marginBottom: 24 }}>You scored {Math.round((score / test.mcqs.length) * 100)}%</p>
-          <button className="btn" onClick={generateTest}>Try Another Test</button>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button className="btn" onClick={backToClass}>Back to Vibe Learning</button>
+            <button className="btn ghost" onClick={() => setTest(null)}>Try Another Test</button>
+          </div>
         </div>
       </div>
     )
@@ -1101,16 +1242,15 @@ function QuickTestPage() {
   return (
     <div className="page">
       <PageHead title="Your Dynamic Test" />
-      <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginTop: "20px" }}>
-        
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '20px' }}>
         {test.mcqs?.map((mcq: any, i: number) => (
           <div key={i} className="card">
             <h3>{i + 1}. {mcq.q}</h3>
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "16px" }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
               {mcq.options.map((opt: string, j: number) => (
                 <button
                   key={j}
-                  className={`option ${answers[i] === opt ? "correct" : ""}`}
+                  className={`option ${answers[i] === opt ? 'correct' : ''}`}
                   onClick={() => setAnswers({ ...answers, [i]: opt })}
                 >
                   {opt}
@@ -1125,13 +1265,12 @@ function QuickTestPage() {
             <h3>{test.mcqs.length + i + 1}. {tq.q}</h3>
             <textarea
               placeholder="Type your answer here..."
-              style={{ width: "100%", minHeight: "100px", marginTop: "16px", padding: "16px", borderRadius: "12px", border: "1px solid var(--line)", background: "var(--background)" }}
+              style={{ width: '100%', minHeight: '100px', marginTop: '16px', padding: '16px', borderRadius: '12px', border: '1px solid var(--line)', background: 'var(--background)' }}
             />
           </div>
         ))}
       </div>
-
-      <button className="btn" onClick={submitTest} style={{ marginTop: "20px", alignSelf: 'flex-start' }}>Submit Test</button>
+      <button className="btn" onClick={submitTest} style={{ marginTop: '20px', alignSelf: 'flex-start' }}>Submit Test</button>
     </div>
   )
 }
@@ -1145,7 +1284,6 @@ function WakeUpPage() {
   const [timeLeft, setTimeLeft] = useState(75)
   const [answered, setAnswered] = useState(false)
   const [timedOut, setTimedOut] = useState(false)
-  const [startedAt, setStartedAt] = useState(0)
   const [elapsed, setElapsed] = useState(0)
   const timerRef = useRef<number | null>(null)
   const startRef = useRef(0)
@@ -1168,24 +1306,34 @@ function WakeUpPage() {
   const startExam = async () => {
     stopTimer()
     setState('loading')
-    
-    try {
-      const res = await api("/api/ai/generate-test", { method: 'POST' })
-      if (res.test && res.test.mcqs) {
-         const formattedQs = res.test.mcqs.map((m: any) => ({
-            q: m.q,
-            o: m.options,
-            a: m.answer,
-            subject: user.faculty || "General"
-         }))
-         setQuestions(formattedQs)
-      } else {
-         setQuestions([{q: "What is 2+2?", o: ["A. 3", "B. 4", "C. 5", "D. 6"], a: "B", subject: "Math"}])
-      }
-    } catch {
-      setQuestions([{q: "What is 2+2?", o: ["A. 3", "B. 4", "C. 5", "D. 6"], a: "B", subject: "Math"}])
+
+    const pending = localStorage.getItem('learnova_pending_test')
+    if (pending) {
+      try {
+        const parsed = JSON.parse(pending)
+        if (parsed.mcqs) {
+          setQuestions(parsed.mcqs.map((m: any) => ({ q: m.q, o: m.options, a: m.answer, subject: user.faculty || 'General' })))
+          localStorage.removeItem('learnova_pending_test')
+          beginTimer()
+          return
+        }
+      } catch { }
     }
 
+    try {
+      const res = await api('/api/ai/generate-test', { method: 'POST' })
+      if (res.test && res.test.mcqs) {
+        setQuestions(res.test.mcqs.map((m: any) => ({ q: m.q, o: m.options, a: m.answer, subject: user.faculty || 'General' })))
+      } else {
+        setQuestions([{ q: 'What is 2+2?', o: ['A. 3', 'B. 4', 'C. 5', 'D. 6'], a: 'B', subject: 'Math' }])
+      }
+    } catch {
+      setQuestions([{ q: 'What is 2+2?', o: ['A. 3', 'B. 4', 'C. 5', 'D. 6'], a: 'B', subject: 'Math' }])
+    }
+    beginTimer()
+  }
+
+  const beginTimer = () => {
     setCurrentQ(0)
     setScore(0)
     setTimeLeft(75)
@@ -1213,21 +1361,14 @@ function WakeUpPage() {
   const handleAnswer = (idx: number) => {
     if (answered || state !== 'test') return
     setAnswered(true)
-    
     const correctOption = questions[currentQ].a.trim().charAt(0)
     const selectedOption = questions[currentQ].o[idx].trim().charAt(0)
-    
     const isCorrect = correctOption === selectedOption
     const nextScore = score + (isCorrect ? 1 : 0)
     setScore(nextScore)
-    
     window.setTimeout(() => {
-      if (currentQ + 1 >= questions.length) {
-        finishTest(nextScore)
-      } else {
-        setCurrentQ(c => c + 1)
-        setAnswered(false)
-      }
+      if (currentQ + 1 >= questions.length) finishTest(nextScore)
+      else { setCurrentQ(c => c + 1); setAnswered(false) }
     }, 350)
   }
 
@@ -1327,73 +1468,8 @@ function WakeUpPage() {
 }
 
 function ModulesPage() {
-  const { dashboard, loading } = useApp()
-  const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const q = (params.get('q') || '').toLowerCase()
-  const list = (dashboard?.courses ?? []).filter(c => !q || `${c.title} ${c.code || ''}`.toLowerCase().includes(q))
-
-  return (
-    <div className="page">
-      <PageHead title="My modules" sub="Everything you are enrolled in" />
-      {loading ? <Loading /> : list.length ? (
-        <div className="grid c2">
-          {list.map(c => (
-            <button className="card" key={c.id} onClick={() => navigate(`/modules/${c.id}`)} style={{ cursor: 'pointer', textAlign: 'left' }}>
-              <div className="row-icon"><BookOpen size={20} /></div>
-              <h3>{c.title}</h3>
-              <p>{c.description || c.code || 'Module'}</p>
-              <div style={{ marginTop: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                  <span>Progress</span><strong>{pct(c)}%</strong>
-                </div>
-                <div style={{ height: 7, background: 'var(--line)', borderRadius: 10, overflow: 'hidden' }}>
-                  <div style={{ width: `${pct(c)}%`, height: '100%', background: 'var(--brand)', borderRadius: 10 }} />
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      ) : <Empty title="No modules yet" hint="Enrolled modules will appear here." />}
-    </div>
-  )
-}
-
-function CourseDetailsPage() {
-  const { courseId = '' } = useParams()
   const { api } = useApp()
-  const navigate = useNavigate()
-  const [data, setData] = useState<ApiResult | null>(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    api(`/api/student/courses/${encodeURIComponent(courseId)}`)
-      .then(result => { if (!cancelled) setData(result) })
-      .catch(e => { if (!cancelled) setError(e.message) })
-    return () => { cancelled = true }
-  }, [courseId, api])
-
-  if (error) return <Empty title="Could not load module" hint={error} action={<button className="btn" onClick={() => navigate('/modules')}>Back</button>} />
-  if (!data?.course) return <Loading />
-
-  return (
-    <div className="page">
-      <button className="back" onClick={() => navigate('/modules')}><ArrowLeft size={16} />Modules</button>
-      <PageHead title={data.course.title} sub={data.course.description || undefined} />
-      {data.lessons?.length ? (
-        <div className="doc-list">
-          {data.lessons.map(lesson => (
-            <button className="doc-card" key={lesson.id} onClick={() => navigate(`/lessons/${lesson.id}`)}>
-              <div className="row-icon"><BookOpen size={20} /></div>
-              <div className="row-main"><strong>{lesson.title}</strong><span>{lesson.completed ? 'Completed' : 'Not completed'}</span></div>
-              <ChevronRight size={18} />
-            </button>
-          ))}
-        </div>
-      ) : <Empty title="No lessons yet" hint="Lessons for this module will appear here." />}
-    </div>
-  )
+  return <MyClass api={api} />
 }
 
 function LessonPage() {
@@ -1429,11 +1505,11 @@ function LessonPage() {
 
   return (
     <div className="page">
-      <button className="back" onClick={() => navigate(`/modules/${data.lesson?.course_id}`)}>
+      <button className="back" onClick={() => navigate(`/modules/${(data.lesson as any)?.course_id}`)}>
         <ArrowLeft size={16} />Back to module
       </button>
       <PageHead
-        title={data.lesson.title}
+        title={(data.lesson as any).title}
         right={
           data.completed ? (
             <span className="badge success" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px' }}>
@@ -1447,24 +1523,50 @@ function LessonPage() {
         }
       />
       <div className="card" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>
-        {data.lesson.content || 'No lesson content is available yet.'}
+        {(data.lesson as any).content || 'No lesson content is available yet.'}
       </div>
     </div>
   )
 }
 
 function TimeTablePage() {
+  const [editing, setEditing] = useState(false)
+  const [timetable, setTimetable] = useState<any>({
+    Monday: [{ t: '09:00', n: 'Mathematics', r: 'Room 204' }, { t: '13:00', n: 'English', r: 'Room 101' }],
+    Tuesday: [{ t: '11:00', n: 'Physics Lab', r: 'Lab 3' }],
+    Wednesday: [{ t: '10:00', n: 'English', r: 'Room 101' }, { t: '14:00', n: 'Mathematics', r: 'Room 204' }],
+    Thursday: [{ t: '14:00', n: 'Biology', r: 'Room 305' }],
+    Friday: [{ t: '09:00', n: 'History', r: 'Room 102' }, { t: '11:30', n: 'Physics', r: 'Room 210' }]
+  })
+
+  const handleEdit = (day: string, index: number, field: string, value: string) => {
+    const newTable = { ...timetable }
+    newTable[day][index][field] = value
+    setTimetable(newTable)
+  }
+
   return (
     <div className="page">
-      <PageHead title="Timetable" />
+      <PageHead
+        title="Timetable"
+        right={<button className="btn ghost" onClick={() => setEditing(!editing)}>{editing ? 'Save' : 'Edit'}</button>}
+      />
       <div className="grid c2">
-        {Object.entries(TIMETABLE).map(([day, classes]) => (
+        {Object.entries(timetable).map(([day, classes]: any) => (
           <div className="card" key={day}>
             <h3>{day}</h3>
-            {classes.map(item => (
-              <p key={item.t} style={{ color: 'var(--muted)', fontSize: 14 }}>
-                {item.t} - {item.n} · {item.r}
-              </p>
+            {classes.map((item: any, i: number) => (
+              <div key={i} style={{ marginBottom: 10 }}>
+                {editing ? (
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <input value={item.t} onChange={e => handleEdit(day, i, 't', e.target.value)} style={{ width: 80, padding: 4 }} />
+                    <input value={item.n} onChange={e => handleEdit(day, i, 'n', e.target.value)} style={{ flex: 1, padding: 4 }} />
+                    <input value={item.r} onChange={e => handleEdit(day, i, 'r', e.target.value)} style={{ width: 100, padding: 4 }} />
+                  </div>
+                ) : (
+                  <p style={{ color: 'var(--muted)', fontSize: 14 }}>{item.t} - {item.n} · {item.r}</p>
+                )}
+              </div>
             ))}
           </div>
         ))}
@@ -1910,7 +2012,7 @@ function MainApp() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/modules" element={<ModulesPage />} />
-          <Route path="/modules/:courseId" element={<CourseDetailsPage />} />
+          <Route path="/modules/:courseId" element={<VibeClassroom api={api} />} />
           <Route path="/lessons/:lessonId" element={<LessonPage />} />
           <Route path="/ai-tutor" element={<AITutorPage />} />
           <Route path="/documents" element={<DocumentsPage />} />
@@ -1924,6 +2026,7 @@ function MainApp() {
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/explore" element={<ExplorePage />} />
           <Route path="/records" element={<RecordsPage />} />
+          <Route path="/admin/*" element={<AdminDashboard api={api} user={user} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppLayout>
