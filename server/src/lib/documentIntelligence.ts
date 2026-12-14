@@ -48,7 +48,7 @@ async function processDocument(documentId: string, buffer: Buffer, mimeType: str
   }
 }
 
-// AI CHAT WITH CACHING & STRICT PERSONA
+// AI CHAT WITH VIBE LEARNING & RWANDAN CONTEXT
 router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
   const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
@@ -61,14 +61,14 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const faculty = String(user.user_metadata?.faculty || "default_faculty").trim();
     
-    // Unique hash based on question + faculty + year to share answers across students
-    const questionHash = crypto.createHash("md5").update((userMessage.toLowerCase().trim() + faculty + classId)).digest("hex");
+    // Create a unique hash to save AI credits and share answers across students
+    const questionHash = crypto.createHash("md5").update(userMessage.toLowerCase().trim() + faculty + classId).digest("hex");
 
-    // 1. Check AI Cache (Distributed Intelligence)
+    // Check if another student asked this already
     const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", questionHash).maybeSingle();
     if (cached) return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
 
-    // 2. Fetch Shared Context
+    // Fetch context ONLY from the student's documents or shared class documents
     let context = "";
     const documentId = typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId) ? req.body.documentId : null;
     
@@ -76,33 +76,35 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       const { data: doc } = await supabase.from("documents").select("file_name, extracted_text").eq("id", documentId).maybeSingle();
       if (doc?.extracted_text) context += `\n\nDOCUMENT (${doc.file_name}):\n${doc.extracted_text.slice(0, 8000)}`;
     } else {
-      const { data: shared } = await supabase.from("documents").select("file_name, extracted_text").eq("school_id", schoolId).eq("class_id", classId).eq("processing_status", "completed").neq("category", "Personal").limit(3);
-      if (shared) for (const d of shared) context += `\n[${d.file_name}]:\n${d.extracted_text?.slice(0, 3000)}\n`;
+      const { data: shared } = await supabase.from("documents").select("file_name, extracted_text").eq("school_id", schoolId).eq("class_id", classId).eq("processing_status", "completed").limit(3);
+      if (shared) {
+        for (const d of shared) {
+          if (d.extracted_text) context += `\n[${d.file_name}]:\n${d.extracted_text.slice(0, 3000)}\n`;
+        }
+      }
     }
 
-    // 3. Vibe Learning Strict Prompt
-    const systemPrompt = `You are Jonathan, a highly intelligent AI assistant acting exactly like ChatGPT or Claude.
-CRITICAL RULES:
-1. NEVER lose context or memory if data is provided in the database context.
-2. NEVER write long paragraphs of advice, introductions, or out-of-character text.
-3. ALWAYS answer the exact question directly and stop.
-4. NO FLUFF.
-5. If asked for a test/quiz, you MUST output ONLY valid, raw JSON. No markdown, no conversational text. 
-Format exactly like this: {"mcqs": [{"q": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "answer": "A"}], "typed": [{"q": "..."}]}
+    // THE ULTIMATE "VIBE LEARNING" PROMPT
+    const systemPrompt = `You are Jonathan, a calm, highly intelligent, and friendly study partner for university students in Rwanda. 
 
-DATABASE CONTEXT:
-${context}`;
+CRITICAL RULES YOU MUST NEVER BREAK:
+1. NO LONG PARAGRAPHS. If the user asks a simple question (e.g., "Did you get the notes?"), answer "Yes" or "No" and STOP. Do not write a tutorial.
+2. FOCUS STRICTLY ON THE USER'S REQUEST. Do not generate code or essays unless explicitly asked to.
+3. NO HALLUCINATION. Base your answers ONLY on the documents provided in the CONTEXT below. If the answer is not in the context, say "I don't see that in the notes you uploaded."
+4. VIBE LEARNING: You are teaching beginners. Explain things like a peer, using simple, everyday English. If you use an analogy, make sure it is relatable to Rwandan life (e.g., comparing a database to a Rwandan market).
+5. RWANDAN CONTEXT: Always tie your answers to the Rwandan curriculum and local context. 
+6. BE HUMAN: Act like a supportive mentor. Never sound like a robot or a search engine.
+7. NO BOUNDARIES: If the user wants to talk about personal issues or stress, be empathetic and supportive, like a good friend.
+
+CONTEXT FROM STUDENT'S DOCUMENTS:
+${context || "No documents uploaded yet."}`;
 
     const reply = await generateAIResponse(userMessage, systemPrompt);
 
-    // 4. Save to Cache for other students
+    // Save to cache for other students
     await supabase.from("ai_knowledge_base").insert({ 
-      institution: schoolId, 
-      faculty: faculty, 
-      academic_year: classId, 
-      topic_hash: questionHash, 
-      original_question: userMessage, 
-      ai_response: reply 
+      institution: schoolId, faculty: faculty, academic_year: classId, 
+      topic_hash: questionHash, original_question: userMessage, ai_response: reply 
     });
 
     res.status(200).json({ success: true, reply, cached: false });
@@ -111,21 +113,34 @@ ${context}`;
   }
 });
 
-// DYNAMIC TEST GENERATOR & COURSE SUMMARIZER
+// SHARED DYNAMIC TEST GENERATOR
 router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
+    const faculty = String(user.user_metadata?.faculty || "General");
+    const classId = String(user.user_metadata?.academic_year || "Year 1");
     
-    // Check if any document exists in the same faculty/year
-    const { data: docs } = await supabase.from("documents").select("file_name, extracted_text").eq("processing_status", "completed").limit(1);
+    const testHash = crypto.createHash("md5").update(faculty + classId).digest("hex");
+    const { data: existingTest } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", testHash).maybeSingle();
+    
+    if (existingTest) {
+      return res.json({ success: true, test: JSON.parse(existingTest.ai_response) });
+    }
+    
+    const { data: docs } = await supabase.from("documents").select("extracted_text").eq("processing_status", "completed").limit(1);
     if (!docs || docs.length === 0) return res.status(400).json({ success: false, message: "Upload a document first." });
     
-    const prompt = `Based on this text, generate a test containing 3 Multiple Choice Questions and 2 Typed Questions. Output STRICT JSON only. Format: {"mcqs": [{"q": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "answer": "A"}], "typed": [{"q": "..."}]}\nText: ${docs[0].extracted_text.slice(0, 6000)}`;
+    const prompt = `Based on this text, generate a test containing 3 MCQs and 2 Typed Questions. Output STRICT JSON only. Format: {"mcqs": [{"q": "...", "options": ["A) ...", "B) ...", "C) ...", "D) ..."], "answer": "A"}], "typed": [{"q": "..."}]}\nText: ${docs[0].extracted_text.slice(0, 6000)}`;
 
     const rawReply = await generateAIResponse("Generate test", prompt);
     const jsonString = rawReply.replace(/```json/g, "").replace(/```/g, "").trim();
     const testData = JSON.parse(jsonString);
+
+    await supabase.from("ai_knowledge_base").insert({ 
+      institution: "shared", faculty: faculty, academic_year: classId, 
+      topic_hash: testHash, original_question: "Generated Test", ai_response: jsonString 
+    });
 
     res.json({ success: true, test: testData });
   } catch (error) {
@@ -150,11 +165,10 @@ router.post("/documents/upload", requireAuth, upload.single("file"), async (req:
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const fileHash = crypto.createHash("md5").update(file.buffer).digest("hex");
 
-    // DEDUPLICATION: Check if file exists globally (even if uploaded by another student)
     const { data: existingDoc } = await supabase.from("documents").select("id, file_name, file_path, processing_status").eq("file_hash", fileHash).limit(1).maybeSingle();
     if (existingDoc) {
       const url = await signPath(supabase, existingDoc.file_path);
-      return res.status(200).json({ success: true, message: "File already exists in the shared vault.", document: { ...existingDoc, url } });
+      return res.status(200).json({ success: true, message: "File already exists.", document: { ...existingDoc, url } });
     }
 
     const storedName = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${extension}`;
