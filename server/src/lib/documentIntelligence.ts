@@ -22,7 +22,6 @@ function readText(value: unknown, maxLength: number): string {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
-// Group key — students in the same school/faculty/year share one classroom
 function groupKey(user: any): string {
   const school = String(user.user_metadata?.institution || "default_school").trim().toLowerCase();
   const faculty = String(user.user_metadata?.faculty || "default_faculty").trim().toLowerCase();
@@ -30,7 +29,6 @@ function groupKey(user: any): string {
   return `${school}::${faculty}::${year}`;
 }
 
-// Hash of the actual document text — content-based dedup
 function hashText(text: string): string {
   return crypto.createHash("md5").update(text.trim().toLowerCase()).digest("hex");
 }
@@ -41,13 +39,12 @@ async function signPath(supabase: any, path: string): Promise<string | null> {
   return data?.signedUrl ?? null;
 }
 
-// ---------- Document processing ----------
 async function processDocument(documentId: string, buffer: Buffer, mimeType: string, fileName: string) {
   const admin = createAdminSupabaseClient();
   try {
     const extracted = await extractDocumentText(buffer, mimeType, fileName);
     const text = (extracted.text ?? "").trim();
-    if (text.length < 10) throw new Error(`Extraction too small`);
+    if (text.length < 10) throw new Error("Extraction too small");
 
     await admin.from("documents").update({
       extracted_text: text.slice(0, 50000),
@@ -63,9 +60,222 @@ async function processDocument(documentId: string, buffer: Buffer, mimeType: str
   }
 }
 
-// ============================================================
-// RETRIEVAL-FIRST AI CHAT
-// ============================================================
+/* Safe JSON extractor + auto repair for Groq output */
+function safeParseJson(raw: string): any {
+  if (!raw) throw new Error("Empty AI response");
+  let cleaned = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    let slice = start !== -1 ? cleaned.slice(start, end !== -1 ? end + 1 : undefined) : cleaned;
+
+    try {
+      return JSON.parse(slice);
+    } catch {
+      let inStr = false;
+      let escaped = false;
+      const stack: string[] = [];
+      for (let i = 0; i < slice.length; i++) {
+        const ch = slice[i];
+        if (escaped) { escaped = false; continue; }
+        if (ch === "\\") { escaped = true; continue; }
+        if (ch === '"') { inStr = !inStr; continue; }
+        if (inStr) continue;
+        if (ch === "{") stack.push("}");
+        else if (ch === "[") stack.push("]");
+        else if (ch === "}" || ch === "]") {
+          if (stack.length && stack[stack.length - 1] === ch) stack.pop();
+        }
+      }
+      if (inStr) slice += '"';
+      while (stack.length) slice += stack.pop();
+      slice = slice.replace(/,\s*([}\]])/g, "$1");
+      return JSON.parse(slice);
+    }
+  }
+}
+
+/* ============================================================
+   VIBE LEARNING PATHWAY — free topic + session metadata + details
+   ============================================================ */
+router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+
+    const documentId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
+    const courseId = typeof req.body?.courseId === "string" ? req.body.courseId : null;
+    const language = typeof req.body?.language === "string" ? req.body.language : "EN";
+    const goal = readText(req.body?.goal || req.body?.topic, 150);
+
+    let sourceText = "";
+    let title = goal || "Vibe Learning";
+
+    if (documentId || courseId) {
+      const id = documentId || courseId;
+      const { data: doc } = await supabase
+        .from("documents")
+        .select("file_name, ai_course_title, extracted_text")
+        .eq("id", id)
+        .maybeSingle();
+      if (doc) {
+        title = (doc as any).ai_course_title || doc.file_name || title;
+        sourceText = doc.extracted_text || "";
+      }
+    }
+
+    if (!sourceText && !goal) {
+      const { data: docs } = await supabase
+        .from("documents")
+        .select("file_name, ai_course_title, extracted_text")
+        .eq("processing_status", "completed")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      if (docs && docs.length > 0) {
+        title = (docs[0] as any).ai_course_title || docs[0].file_name;
+        sourceText = docs[0].extracted_text || "";
+      }
+    }
+
+    if (!sourceText && goal) {
+      title = goal;
+      sourceText = `Topic: ${goal}. Teach from basics to practical application with clear, real-world examples.`;
+    }
+
+    if (!sourceText) {
+      return res.status(400).json({ success: false, message: "Upload a document or type a topic." });
+    }
+
+    const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
+    const cacheKey = gk + "::pathway::" + language + "::" + hashText((goal || "") + "::" + sourceText);
+    const pathwayHash = crypto.createHash("md5").update(cacheKey).digest("hex");
+
+    const { data: cached } = await supabase
+      .from("ai_knowledge_base")
+      .select("ai_response")
+      .eq("topic_hash", pathwayHash)
+      .maybeSingle();
+    if (cached) {
+      try {
+        return res.json({ success: true, lesson: JSON.parse(cached.ai_response), cached: true });
+      } catch { /* regenerate */ }
+    }
+
+    const prompt = `You are a Vibe Learning pathway designer for Rwandan students.
+Create an interactive learning pathway in ${langWord} about the given text/topic.
+
+STRICT JSON ONLY, no markdown:
+{
+  "topic": "Subject area, 1-2 words",
+  "title": "Short course title, max 6 words",
+  "steps": [
+    {
+      "id": "s1",
+      "title": "Step concept name",
+      "subtitle": "One-line description",
+      "details": [
+        "Full explanation point 1",
+        "Full explanation point 2",
+        "Full explanation point 3"
+      ],
+      "flow": [
+        { "tag": "Step 1", "label": "SHORTWORD", "sub": "One line explanation" },
+        { "tag": "Step 2", "label": "SHORTWORD", "sub": "One line explanation" },
+        { "tag": "Step 3", "label": "SHORTWORD", "sub": "One line explanation" }
+      ],
+      "check": {
+        "question": "Simple mastery question",
+        "options": ["Option A", "Option B"],
+        "correctIndex": 0,
+        "feedback": "Clear explanation of the correct answer"
+      }
+    }
+  ]
+}
+
+RULES:
+- 3 to 5 steps.
+- Each step has 3 flow nodes, 2 check options, and 3 detailed points in "details".
+- Simple, friendly ${langWord}. Local Rwandan examples.
+- No markdown, no code fences.
+
+TEXT / TOPIC:
+${sourceText.slice(0, 5000)}`;
+
+    const raw = await generateAIResponse("Generate vibe pathway", prompt);
+
+    let pathway: any;
+    try {
+      pathway = safeParseJson(raw);
+    } catch (parseErr: any) {
+      console.error("Pathway JSON parse failed:", parseErr?.message, raw?.slice?.(0, 300));
+      return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." });
+    }
+
+    if (!pathway || !Array.isArray(pathway.steps) || pathway.steps.length === 0) {
+      return res.status(502).json({ success: false, message: "AI returned an empty pathway. Try again." });
+    }
+
+    pathway.topic = String(pathway.topic || title);
+    pathway.title = String(pathway.title || title);
+    pathway.steps = pathway.steps.map((s: any, i: number) => ({
+      id: String(s.id || `s${i + 1}`),
+      title: String(s.title || `Step ${i + 1}`),
+      subtitle: String(s.subtitle || ""),
+      details:
+        Array.isArray(s.details) && s.details.length
+          ? s.details.map(String)
+          : [
+              String(s.subtitle || s.title || ""),
+              ...(Array.isArray(s.flow) ? s.flow.map((f: any) => f.sub).filter(Boolean) : []),
+            ].filter(Boolean),
+      flow:
+        Array.isArray(s.flow) && s.flow.length
+          ? s.flow.map((f: any, j: number) => ({
+              tag: String(f.tag || `Step ${j + 1}`),
+              label: String(f.label || "STEP"),
+              sub: String(f.sub || ""),
+            }))
+          : [
+              { tag: "Step 1", label: "LEARN", sub: "" },
+              { tag: "Step 2", label: "PRACTICE", sub: "" },
+              { tag: "Step 3", label: "APPLY", sub: "" },
+            ],
+      check: {
+        question: String(s.check?.question || "Did you understand this step?"),
+        options:
+          Array.isArray(s.check?.options) && s.check.options.length >= 2
+            ? s.check.options.map(String)
+            : ["Yes", "Not yet"],
+        correctIndex: Number.isFinite(s.check?.correctIndex) ? s.check.correctIndex : 0,
+        feedback: String(s.check?.feedback || s.details?.[0] || "Review the step details."),
+      },
+    }));
+
+    await supabase.from("ai_knowledge_base").insert({
+      institution: "shared",
+      faculty: String(user.user_metadata?.faculty || "General"),
+      academic_year: String(user.user_metadata?.academic_year || "Year 1"),
+      topic_hash: pathwayHash,
+      original_question: "Pathway (" + language + "): " + title,
+      ai_response: JSON.stringify(pathway),
+    });
+
+    res.json({ success: true, lesson: pathway, cached: false });
+  } catch (error: any) {
+    console.error("Generate pathway error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not generate pathway." });
+  }
+});
+
+/* ============================================================
+   AI CHAT — SESSION-LOCKED TO CURRENT PATHWAY/STEP
+   Cached on backend. Answers current problem.
+   Supports "switch topic" command detection.
+   ============================================================ */
 router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
   const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
@@ -74,29 +284,56 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     const gk = groupKey(user);
+
+    const documentId =
+      typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId)
+        ? req.body.documentId
+        : null;
+
+    const sessionContext = req.body?.sessionContext || {};
+    const sessionTopic = readText(sessionContext.topicTitle, 120);
+    const sessionStepTitle = readText(sessionContext.stepTitle, 160);
+    const sessionStepSubtitle = readText(sessionContext.stepSubtitle, 400);
+    const sessionStepDetails = Array.isArray(sessionContext.stepDetails)
+      ? sessionContext.stepDetails.slice(0, 6).map((d: any) => readText(d, 300))
+      : [];
+    const sessionFlow = Array.isArray(sessionContext.flow)
+      ? sessionContext.flow.slice(0, 4).map((f: any) => ({
+          tag: readText(f.tag, 40),
+          label: readText(f.label, 60),
+          sub: readText(f.sub, 200),
+        }))
+      : [];
+    const sessionCheck = sessionContext.check
+      ? {
+          question: readText(sessionContext.check.question, 250),
+          options: Array.isArray(sessionContext.check.options)
+            ? sessionContext.check.options.slice(0, 4).map((o: any) => readText(o, 150))
+            : [],
+          feedback: readText(sessionContext.check.feedback, 300),
+        }
+      : null;
+    const sessionLang = readText(sessionContext.lang, 4) || "EN";
+
+    // Cache key tied to exact step + topic + question (backend storage)
+    const stepKey = hashText(sessionTopic + "::" + sessionStepTitle);
     const questionHash = crypto
       .createHash("md5")
-      .update(gk + "::chat::" + userMessage.toLowerCase().trim())
+      .update(gk + "::chat::" + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase())
       .digest("hex");
 
-    // 1. Check shared cache
     const { data: cached } = await supabase
       .from("ai_knowledge_base")
       .select("ai_response")
       .eq("topic_hash", questionHash)
       .maybeSingle();
 
-    if (cached) {
+    if (cached?.ai_response) {
       return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
     }
 
-    // 2. Build surgical context
-    const documentId =
-      typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId)
-        ? req.body.documentId
-        : null;
-
-    let context = "";
+    // Pull document text if we have a doc ID
+    let docContext = "";
     if (documentId) {
       const { data: doc } = await supabase
         .from("documents")
@@ -104,51 +341,45 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
         .eq("id", documentId)
         .maybeSingle();
       if (doc?.extracted_text) {
-        context = `\n\nDOCUMENT (${doc.file_name}):\n${doc.extracted_text.slice(0, 8000)}`;
-      }
-    } else {
-      const schoolId = String(user.user_metadata?.institution || "default_school").trim();
-      const classId = String(user.user_metadata?.academic_year || "default_class").trim();
-      const { data: shared } = await supabase
-        .from("documents")
-        .select("file_name, extracted_text")
-        .eq("school_id", schoolId)
-        .eq("class_id", classId)
-        .eq("processing_status", "completed")
-        .order("created_at", { ascending: false })
-        .limit(5);
-
-      if (shared) {
-        for (const d of shared) {
-          if (d.extracted_text) {
-            context += `\n[${d.file_name}]:\n${d.extracted_text.slice(0, 2000)}\n`;
-          }
-        }
+        docContext = `\nDOCUMENT (${doc.file_name}):\n${doc.extracted_text.slice(0, 6000)}`;
       }
     }
 
-    // 3. Surgical prompt — no fluff, no hallucination
-    const systemPrompt = `You are Jonathan, an elite study partner for Rwandan university students.
+    const stepContextBlock = `
+CURRENT CLASS TOPIC: ${sessionTopic || "Vibe Learning"}
+CURRENT STEP: ${sessionStepTitle || "(none)"}
+STEP SUMMARY: ${sessionStepSubtitle || "(none)"}
+STEP DETAILS:
+${sessionStepDetails.map((d: string) => "- " + d).join("\n") || "(none)"}
+FLOW:
+${sessionFlow.map((f: any) => `- ${f.tag} ${f.label}: ${f.sub}`).join("\n") || "(none)"}
+CURRENT CHECK QUESTION: ${sessionCheck?.question || "(none)"}
+CHECK OPTIONS: ${sessionCheck?.options?.join(" | ") || "(none)"}
+CHECK FEEDBACK: ${sessionCheck?.feedback || "(none)"}
+`;
 
-STRICT RULES:
-1. NO LONG PARAGRAPHS.
-2. NEVER invent facts. Only use the CONTEXT below.
-3. If the answer is not in the context, reply: "I don't see that in the uploaded notes."
-4. Explain like a peer — simple English, warm tone, relatable analogies.
-5. If asked in Kinyarwanda, reply in Kinyarwanda.
+    const systemPrompt = `You are Jonathan, a study partner for Rwandan students.
+You are LOCKED to the current class topic and current step below.
+Rules:
+1. Only explain or discuss what is inside CURRENT CLASS TOPIC / CURRENT STEP and the document context. Do NOT randomly switch to other subjects.
+2. If the student says they don't understand, explain the CURRENT STEP simply, step by step, in their language.
+3. If the student asks to change course/topic/problem, reply in 1 line: "SWITCH_TOPIC: <new topic>" and nothing else. (The app will switch.)
+4. Otherwise, answer in simple ${sessionLang === "RW" ? "Kinyarwanda" : sessionLang === "FR" ? "French" : "English"}.
+5. No long paragraphs. Use bullets. Warm, peer-like tone.
+6. If the answer is truly not in the current context and not a general explanation of the step, say: "I only know this current lesson — ask me to switch topic if you want another."
 
-CONTEXT:
-${context || "No documents uploaded yet."}`;
+${stepContextBlock}
+${docContext}
+`;
 
     const reply = await generateAIResponse(userMessage, systemPrompt);
 
-    // 4. Save for classmates
     await supabase.from("ai_knowledge_base").insert({
       institution: String(user.user_metadata?.institution || "default_school"),
       faculty: String(user.user_metadata?.faculty || "default_faculty"),
       academic_year: String(user.user_metadata?.academic_year || "default_class"),
       topic_hash: questionHash,
-      original_question: userMessage,
+      original_question: `${sessionTopic} / ${sessionStepTitle}: ${userMessage}`,
       ai_response: reply,
     });
 
@@ -159,9 +390,9 @@ ${context || "No documents uploaded yet."}`;
   }
 });
 
-// ============================================================
-// RETRIEVAL-FIRST TEST GENERATOR
-// ============================================================
+/* ============================================================
+   AI TEST GENERATOR
+   ============================================================ */
 router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
@@ -199,7 +430,6 @@ router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response
 
     const testHash = crypto.createHash("md5").update(testKey).digest("hex");
 
-    // Check cache
     const { data: existingTest } = await supabase
       .from("ai_knowledge_base")
       .select("ai_response")
@@ -216,8 +446,7 @@ router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response
 Text: ${sourceText.slice(0, 6000)}`;
 
     const rawReply = await generateAIResponse("Generate test", prompt);
-    const jsonString = rawReply.replace(/```json/g, "").replace(/```/g, "").trim();
-    const testData = JSON.parse(jsonString);
+    const testData = safeParseJson(rawReply);
 
     await supabase.from("ai_knowledge_base").insert({
       institution: "shared",
@@ -225,7 +454,7 @@ Text: ${sourceText.slice(0, 6000)}`;
       academic_year: String(user.user_metadata?.academic_year || "Year 1"),
       topic_hash: testHash,
       original_question: "Generated Test",
-      ai_response: jsonString,
+      ai_response: JSON.stringify(testData),
     });
 
     res.json({ success: true, test: testData, cached: false });
@@ -235,9 +464,9 @@ Text: ${sourceText.slice(0, 6000)}`;
   }
 });
 
-// ============================================================
-// RETRIEVAL-FIRST VIBE LESSON GENERATOR
-// ============================================================
+/* ============================================================
+   AI LESSON GENERATOR
+   ============================================================ */
 router.post("/ai/generate-lesson", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
@@ -291,7 +520,6 @@ router.post("/ai/generate-lesson", requireAuth, async (req: Request, res: Respon
     const lessonKey = gk + "::lesson::" + hashText(sourceText);
     const lessonHash = crypto.createHash("md5").update(lessonKey).digest("hex");
 
-    // Cache
     const { data: cached } = await supabase
       .from("ai_knowledge_base")
       .select("ai_response")
@@ -314,8 +542,7 @@ router.post("/ai/generate-lesson", requireAuth, async (req: Request, res: Respon
 Text: ${sourceText.slice(0, 6000)}`;
 
     const rawReply = await generateAIResponse("Generate vibe lesson", prompt);
-    const jsonString = rawReply.replace(/```json/g, "").replace(/```/g, "").trim();
-    const lessonData = JSON.parse(jsonString);
+    const lessonData = safeParseJson(rawReply);
 
     await supabase.from("ai_knowledge_base").insert({
       institution: "shared",
@@ -323,7 +550,7 @@ Text: ${sourceText.slice(0, 6000)}`;
       academic_year: String(user.user_metadata?.academic_year || "Year 1"),
       topic_hash: lessonHash,
       original_question: "Generated Lesson: " + title,
-      ai_response: jsonString,
+      ai_response: JSON.stringify(lessonData),
     });
 
     res.json({ success: true, lesson: lessonData, cached: false });
@@ -333,9 +560,9 @@ Text: ${sourceText.slice(0, 6000)}`;
   }
 });
 
-// ============================================================
-// UPLOAD — hash-based dedup, shared vault
-// ============================================================
+/* ============================================================
+   UPLOAD
+   ============================================================ */
 router.post("/documents/upload", requireAuth, upload.single("file"), async (req: Request, res: Response) => {
   let uploadedPath: string | null = null;
   try {
@@ -355,7 +582,6 @@ router.post("/documents/upload", requireAuth, upload.single("file"), async (req:
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const fileHash = crypto.createHash("md5").update(file.buffer).digest("hex");
 
-    // Dedup globally
     const { data: existingDoc } = await supabase
       .from("documents")
       .select("id, file_name, file_path, processing_status, school_id, class_id, extracted_text")
@@ -414,9 +640,9 @@ router.post("/documents/upload", requireAuth, upload.single("file"), async (req:
   }
 });
 
-// ============================================================
-// LIST DOCUMENTS — shared vault for the group
-// ============================================================
+/* ============================================================
+   LIST DOCUMENTS
+   ============================================================ */
 router.get("/documents", requireAuth, async (_req: Request, res: Response) => {
   const supabase = res.locals.supabase;
   const user = res.locals.user;
@@ -437,9 +663,9 @@ router.get("/documents", requireAuth, async (_req: Request, res: Response) => {
   res.status(200).json({ success: true, documents });
 });
 
-// ============================================================
-// GET ONE DOCUMENT
-// ============================================================
+/* ============================================================
+   GET ONE DOCUMENT
+   ============================================================ */
 router.get("/documents/:id", requireAuth, async (req: Request, res: Response) => {
   const supabase = res.locals.supabase;
   const { data, error } = await supabase
@@ -456,9 +682,9 @@ router.get("/documents/:id", requireAuth, async (req: Request, res: Response) =>
   res.json({ success: true, document: { ...data, url } });
 });
 
-// ============================================================
-// DELETE DOCUMENT
-// ============================================================
+/* ============================================================
+   DELETE DOCUMENT
+   ============================================================ */
 router.delete("/documents/:id", requireAuth, async (req: Request, res: Response) => {
   const supabase = res.locals.supabase;
   const { data: doc } = await supabase
