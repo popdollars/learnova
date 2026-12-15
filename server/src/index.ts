@@ -47,10 +47,6 @@ app.use(
 app.use(express.json({ limit: "1mb" }));
 app.use("/api", documentIntelligenceRouter);
 
-/* =====================================================================
-   HELPERS
-   ===================================================================== */
-
 function readText(value: unknown, maxLength: number): string {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
@@ -74,20 +70,16 @@ async function signedUrl(supabase: any, doc: any): Promise<string | undefined> {
 async function activateSession(accessToken: string, deviceLabel: string) {
   const sessionId = randomUUID();
   const client = createUserSupabaseClient(accessToken);
-
   console.log("[SESSION] Creating session...");
-
   try {
     const { data, error } = await (client as any).rpc("start_user_session", {
       p_session_id: sessionId,
       p_device_label: deviceLabel || "Unknown device",
     });
-
     if (error) {
       console.warn("[SESSION] Supabase RPC failed, falling back:", error.message);
       return { sessionId, sessionInfo: null };
     }
-
     console.log("[SESSION] Session created successfully.");
     return { sessionId, sessionInfo: data };
   } catch (err) {
@@ -96,12 +88,7 @@ async function activateSession(accessToken: string, deviceLabel: string) {
   }
 }
 
-function sendLoginResponse(
-  res: Response,
-  session: any,
-  user: any,
-  sessionInfo: any,
-) {
+function sendLoginResponse(res: Response, session: any, user: any, sessionInfo: any) {
   res.status(200).json({
     success: true,
     message: "Login successful.",
@@ -121,13 +108,11 @@ async function requireAdmin(req: Request, res: Response, next: any) {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
-
     const { data: profile } = await supabase
       .from("profiles")
       .select("role")
       .eq("id", user.id)
       .maybeSingle();
-
     const role = profile?.role || user.user_metadata?.role || "student";
     if (role !== "admin" && role !== "superadmin") {
       res.status(403).json({ success: false, message: "Admin role required." });
@@ -139,9 +124,7 @@ async function requireAdmin(req: Request, res: Response, next: any) {
   }
 }
 
-/* =====================================================================
-   HEALTH
-   ===================================================================== */
+/* HEALTH */
 
 app.get("/api/health", (_req: Request, res: Response) => {
   res.status(200).json({
@@ -165,24 +148,19 @@ app.get("/health", (_req: Request, res: Response) => {
 app.get("/api/supabase-health", async (_req: Request, res: Response) => {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY;
-
   if (!url || !key) {
     res.status(500).json({ success: false, message: "Supabase configuration is missing." });
     return;
   }
-
   try {
     const response = await fetch(`${url}/auth/v1/health`, {
       method: "GET",
       headers: { apikey: key },
       signal: AbortSignal.timeout(8000),
     });
-
     res.status(response.ok ? 200 : 502).json({
       success: response.ok,
-      message: response.ok
-        ? "Learnova is connected to Supabase Auth."
-        : "Supabase Auth returned an error.",
+      message: response.ok ? "Learnova is connected to Supabase Auth." : "Supabase Auth returned an error.",
       status: response.status,
     });
   } catch {
@@ -190,9 +168,7 @@ app.get("/api/supabase-health", async (_req: Request, res: Response) => {
   }
 });
 
-/* =====================================================================
-   AUTH
-   ===================================================================== */
+/* AUTH */
 
 app.post("/api/auth/register", async (req: Request, res: Response) => {
   const email = readText(req.body?.email, 254).toLowerCase();
@@ -375,9 +351,7 @@ app.get("/api/auth/me", requireAuth, async (_req, res) => {
   const fallbackProfile = profile || {
     id: user.id,
     email: user.email,
-    display_name:
-      user.user_metadata?.display_name ||
-      (user.email ? user.email.split("@")[0] : "Student"),
+    display_name: user.user_metadata?.display_name || (user.email ? user.email.split("@")[0] : "Student"),
     role: user.user_metadata?.role || "student",
     avatar_url: null,
   };
@@ -389,9 +363,7 @@ app.get("/api/auth/me", requireAuth, async (_req, res) => {
   });
 });
 
-/* =====================================================================
-   DOCUMENTS — list/read/update/delete/upload
-   ===================================================================== */
+/* DOCUMENTS */
 
 app.get("/api/documents", requireAuth, async (_req, res) => {
   try {
@@ -473,7 +445,26 @@ app.get("/api/documents/:documentId", requireAuth, async (req, res) => {
       }
     }
 
-    res.json({ success: true, document: { ...data, url: await signedUrl(supabase, data) } });
+    let extractedText: string = data.extracted_text || "";
+    if (!extractedText) {
+      try {
+        const { data: contents } = await supabase
+          .from("document_contents")
+          .select("extracted_text")
+          .eq("document_id", id)
+          .maybeSingle();
+        extractedText = contents?.extracted_text || "";
+      } catch { /* non-fatal */ }
+    }
+
+    res.json({
+      success: true,
+      document: {
+        ...data,
+        extracted_text: extractedText,
+        url: await signedUrl(supabase, data),
+      },
+    });
   } catch (error) {
     console.error("Get document error:", error);
     res.status(500).json({ success: false, message: "Document could not be loaded." });
@@ -571,7 +562,6 @@ app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req
         res.json({ success: true, cached: true, document: existing });
         return;
       }
-
       const { data: cloned, error: cloneError } = await supabase
         .from("documents")
         .insert({
@@ -628,7 +618,7 @@ app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req
         },
         body: JSON.stringify({ documentId: inserted.id, userId: user.id }),
       });
-    } catch { /* async processing */ }
+    } catch { /* async */ }
 
     res.json({ success: true, cached: false, document: inserted });
   } catch (error) {
@@ -637,18 +627,13 @@ app.post("/api/documents/upload", requireAuth, upload.single("file"), async (req
   }
 });
 
-/* =====================================================================
-   AI — saved lesson + chat cache + generate-test read-first
-   ===================================================================== */
+/* AI */
 
 app.get("/api/ai/saved-lesson", async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase || createPublicSupabaseClient();
     const courseId = String(req.query.courseId || "");
-    if (!courseId) {
-      res.json({ success: true, lesson: null });
-      return;
-    }
+    if (!courseId) { res.json({ success: true, lesson: null }); return; }
 
     const { data } = await supabase
       .from("generated_lessons")
@@ -658,10 +643,7 @@ app.get("/api/ai/saved-lesson", async (req: Request, res: Response) => {
       .limit(1)
       .maybeSingle();
 
-    if (!data) {
-      res.json({ success: true, lesson: null });
-      return;
-    }
+    if (!data) { res.json({ success: true, lesson: null }); return; }
 
     res.json({
       success: true,
@@ -684,7 +666,7 @@ app.get("/api/ai/saved-lesson", async (req: Request, res: Response) => {
 app.post("/api/ai/generate-lesson", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
-    const { courseId, documentId, goal, previousScore } = req.body || {};
+    const { courseId, documentId, goal, previousScore, language, style, includeExamples } = req.body || {};
 
     if (courseId) {
       const { data: existing } = await supabase
@@ -723,13 +705,13 @@ app.post("/api/ai/generate-lesson", requireAuth, async (req: Request, res: Respo
           Authorization: req.headers.authorization || "",
           "x-learnova-session": String(req.headers["x-learnova-session"] || ""),
         },
-        body: JSON.stringify({ courseId, documentId, goal, previousScore }),
+        body: JSON.stringify({ courseId, documentId, goal, previousScore, language, style, includeExamples }),
       });
       if (resp.ok) {
         const parsed = await resp.json();
         aiResult = parsed.lesson || parsed;
       }
-    } catch { /* fallback below */ }
+    } catch { /* fallback */ }
 
     if (!aiResult) {
       aiResult = {
@@ -764,12 +746,9 @@ app.post("/api/ai/generate-lesson", requireAuth, async (req: Request, res: Respo
 app.post("/api/ai/chat", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
-    const { message, documentId, courseId } = req.body || {};
+    const { message, documentId, courseId, sessionContext } = req.body || {};
     const text = readText(message, 2000);
-    if (!text) {
-      res.status(400).json({ success: false, message: "Empty message." });
-      return;
-    }
+    if (!text) { res.status(400).json({ success: false, message: "Empty message." }); return; }
 
     const norm = normalizeQuestion(text);
     const scope = documentId || courseId || "general";
@@ -782,10 +761,7 @@ app.post("/api/ai/chat", requireAuth, async (req: Request, res: Response) => {
       .limit(1)
       .maybeSingle();
 
-    if (saved?.answer) {
-      res.json({ success: true, reply: saved.answer, cached: true });
-      return;
-    }
+    if (saved?.answer) { res.json({ success: true, reply: saved.answer, cached: true }); return; }
 
     let reply = "";
     try {
@@ -796,7 +772,7 @@ app.post("/api/ai/chat", requireAuth, async (req: Request, res: Response) => {
           Authorization: req.headers.authorization || "",
           "x-learnova-session": String(req.headers["x-learnova-session"] || ""),
         },
-        body: JSON.stringify({ message: text, documentId, courseId }),
+        body: JSON.stringify({ message: text, documentId, courseId, sessionContext }),
       });
       if (resp.ok) {
         const parsed = await resp.json();
@@ -807,13 +783,7 @@ app.post("/api/ai/chat", requireAuth, async (req: Request, res: Response) => {
     if (!reply) reply = "Jonathan could not answer right now. Please try again.";
 
     await supabase.from("ai_answers").upsert(
-      {
-        scope,
-        question: text,
-        question_norm: norm,
-        answer: reply,
-        created_at: new Date().toISOString(),
-      },
+      { scope, question: text, question_norm: norm, answer: reply, created_at: new Date().toISOString() },
       { onConflict: "scope,question_norm" },
     );
 
@@ -881,9 +851,7 @@ app.post("/api/ai/generate-test", requireAuth, async (req: Request, res: Respons
   }
 });
 
-/* =====================================================================
-   STUDENT — dashboard, course, lessons
-   ===================================================================== */
+/* STUDENT */
 
 app.get("/api/student/dashboard", requireAuth, async (_req, res) => {
   const user = res.locals.user;
@@ -906,19 +874,9 @@ app.get("/api/student/dashboard", requireAuth, async (_req, res) => {
 
     if (courseIds.length > 0) {
       const [courseResult, lessonResult, progressResult] = await Promise.all([
-        supabase
-          .from("courses")
-          .select("id, title, code, description, category, level, status")
-          .in("id", courseIds),
-        supabase
-          .from("lessons")
-          .select("id, course_id, title, position")
-          .in("course_id", courseIds)
-          .order("position", { ascending: true }),
-        supabase
-          .from("lesson_progress")
-          .select("lesson_id, completed_at")
-          .eq("student_id", user.id),
+        supabase.from("courses").select("id, title, code, description, category, level, status").in("id", courseIds),
+        supabase.from("lessons").select("id, course_id, title, position").in("course_id", courseIds).order("position", { ascending: true }),
+        supabase.from("lesson_progress").select("lesson_id, completed_at").eq("student_id", user.id),
       ]);
 
       if (courseResult.error) throw courseResult.error;
@@ -972,10 +930,8 @@ app.get("/api/student/dashboard", requireAuth, async (_req, res) => {
     const averagePerformance =
       scoredRecords.length > 0
         ? Math.round(
-            scoredRecords.reduce(
-              (sum: number, record: any) => sum + (record.score / record.max_score) * 100,
-              0,
-            ) / scoredRecords.length,
+            scoredRecords.reduce((sum: number, record: any) => sum + (record.score / record.max_score) * 100, 0) /
+              scoredRecords.length,
           )
         : null;
 
@@ -1126,9 +1082,7 @@ app.post("/api/student/lessons/:lessonId/complete", requireAuth, async (req, res
   }
 });
 
-/* =====================================================================
-   ADMIN — full control
-   ===================================================================== */
+/* ADMIN */
 
 app.get("/api/admin/users", requireAuth, requireAdmin, async (_req, res) => {
   try {
@@ -1307,9 +1261,7 @@ app.post("/api/admin/broadcast", requireAuth, requireAdmin, async (req, res) => 
   }
 });
 
-/* =====================================================================
-   FALLBACKS & SERVER BOOT
-   ===================================================================== */
+/* FALLBACKS */
 
 app.use("/api", (_req: Request, res: Response) => {
   res.status(404).json({ success: false, message: "API endpoint not found." });
