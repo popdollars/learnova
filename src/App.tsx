@@ -1169,11 +1169,20 @@ function QuickTestPage() {
     try {
       const ctx = JSON.parse(localStorage.getItem('learnova_pending_test_context') || 'null')
       const courseId = ctx?.courseId
+      const passed = currentScore >= Math.ceil(test.mcqs.length * 0.6)
       if (courseId) {
         localStorage.setItem(`learnova_last_test_${courseId}`, JSON.stringify({
           score: currentScore,
           total: test.mcqs.length,
           at: Date.now(),
+        }))
+      }
+      if (ctx?.fromStudyNote) {
+        localStorage.setItem('learnova_last_test_result', JSON.stringify({
+          stepIndex: ctx.stepIndex,
+          passed,
+          score: currentScore,
+          total: test.mcqs.length,
         }))
       }
     } catch { }
@@ -1182,6 +1191,10 @@ function QuickTestPage() {
   const backToClass = () => {
     try {
       const ctx = JSON.parse(localStorage.getItem('learnova_pending_test_context') || 'null')
+      if (ctx?.fromStudyNote) {
+        navigate('/modules')
+        return
+      }
       if (ctx?.courseId) {
         navigate(`/modules/${encodeURIComponent(ctx.courseId)}`)
         return
@@ -1231,7 +1244,7 @@ function QuickTestPage() {
           <h2 style={{ fontSize: 32 }}>{score}/{test.mcqs.length}</h2>
           <p style={{ color: 'var(--muted)', marginBottom: 24 }}>You scored {Math.round((score / test.mcqs.length) * 100)}%</p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <button className="btn" onClick={backToClass}>Back to Vibe Learning</button>
+            <button className="btn" onClick={backToClass}>Back to study note</button>
             <button className="btn ghost" onClick={() => setTest(null)}>Try Another Test</button>
           </div>
         </div>

@@ -73,9 +73,17 @@ export type DocumentRecord = {
   processing_error?: string
   created_at?: string
   url?: string
+  extracted_text?: string
   ai_course_title?: string
   ai_subject?: string
   ai_summary?: string
+  course_code?: string | null
+  program?: string | null
+  faculty?: string | null
+  year_level?: string | null
+  institution?: string | null
+  tags?: string[]
+  confirmed?: boolean
 }
 
 export type CourseLesson = {
