@@ -150,6 +150,7 @@ const UI: Record<Lang, Record<string, string>> = {
     generateFree: 'Generate course for',
     needMoreUnits: 'Generate at least 3 units first so the exam has content to test you on.',
     unitPlaceholder: 'Not built yet',
+    forThisUnit: 'For this unit',
   },
   RW: {
     back: 'Subira inyuma', greeting: 'Muraho, ni Jonathan. Ni iki ushaka kwiga uyu munsi?',
@@ -185,6 +186,7 @@ const UI: Record<Lang, Record<string, string>> = {
     generateFree: 'Kora isomo kuri',
     needMoreUnits: 'Banza ukore nibura ibyici 3 kugira ngo ikizamini kigire ibyo kugerageza.',
     unitPlaceholder: 'Ntikirakorwa',
+    forThisUnit: 'Kuri iki gice',
   },
   FR: {
     back: 'Retour', greeting: "Salut, je suis Jonathan. Qu'est-ce que tu veux étudier ?",
@@ -220,6 +222,7 @@ const UI: Record<Lang, Record<string, string>> = {
     generateFree: 'Générer le cours pour',
     needMoreUnits: 'Génère au moins 3 unités pour que l’examen ait du contenu.',
     unitPlaceholder: 'Pas encore construit',
+    forThisUnit: 'Pour cette unité',
   },
 }
 
@@ -318,7 +321,6 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
 
   useEffect(() => { try { localStorage.setItem('learnova_vibe_lang', lang) } catch {} }, [lang])
 
-  /* Session save on every change */
   useEffect(() => {
     if (phase !== 'pathway') return
     saveSession({ activeDocId, activeGoal, unitIdx, lang })
@@ -390,7 +392,6 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
     } finally { setGenerating(false); isGeneratingRef.current = false }
   }, [api])
 
-  /* Rehydrate session once after docs load */
   useEffect(() => {
     if (hydratedRef.current) return
     if (loadingDocs) return
@@ -504,6 +505,12 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
 
   const units = path?.units || []
   const unit = units[unitIdx] || null
+  const busyForUnit = (kind: string, atIdx?: number) => {
+    const u = atIdx !== undefined ? units[atIdx] : unit
+    const id = (u as any)?.id
+    if (!id) return false
+    return !!extrasBusy[`${id}::${kind}`]
+  }
   const activeDoc = docs.find(d => d.id === activeDocId)
 
   const visibleUnits = useMemo(() => {
@@ -886,7 +893,7 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
       if (kind === 'analogy') return !!(ex.analogies || {}).main
       return false
     }
-    const busyFor = (kind: string) => !!extrasBusy[`${u.id}::${kind}`]
+    const busyFor = (kind: string) => busyForUnit(kind, idx)
 
     if (!uAny.summary) {
       const busy = generatingUnitId === u.id
@@ -1222,12 +1229,12 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
 
             {unit && (unit as any).summary && (
               <div style={{ padding: 16, borderRadius: 16, background: C.card, border: `1px solid ${C.line}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 4 }}>For this unit</div>
-                <button onClick={() => addToUnit('test')} disabled={busyFor('test')} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.greenSoft, color: C.green, border: `1px solid ${C.green}44`, cursor: busyFor('test') ? 'wait' : 'pointer', fontSize: 12.5, fontWeight: 700 }}>
-                  {busyFor('test') ? <LoaderCircle size={14} className="spin" /> : <ListChecks size={14} />} {t.testMe}
+                <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 4 }}>{t.forThisUnit}</div>
+                <button onClick={() => addToUnit('test')} disabled={busyForUnit('test')} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.greenSoft, color: C.green, border: `1px solid ${C.green}44`, cursor: busyForUnit('test') ? 'wait' : 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                  {busyForUnit('test') ? <LoaderCircle size={14} className="spin" /> : <ListChecks size={14} />} {t.testMe}
                 </button>
-                <button onClick={() => addToUnit('hint')} disabled={busyFor('hint')} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.amberSoft, color: C.amber, border: `1px solid ${C.amber}44`, cursor: busyFor('hint') ? 'wait' : 'pointer', fontSize: 12.5, fontWeight: 700 }}>
-                  {busyFor('hint') ? <LoaderCircle size={14} className="spin" /> : <Lightbulb size={14} />} {t.hintMe}
+                <button onClick={() => addToUnit('hint')} disabled={busyForUnit('hint')} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.amberSoft, color: C.amber, border: `1px solid ${C.amber}44`, cursor: busyForUnit('hint') ? 'wait' : 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                  {busyForUnit('hint') ? <LoaderCircle size={14} className="spin" /> : <Lightbulb size={14} />} {t.hintMe}
                 </button>
                 <button onClick={() => setChatOpen(true)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.blueSoft, color: C.blue, border: `1px solid ${C.blue}44`, cursor: 'pointer', fontSize: 12.5, fontWeight: 700 }}>
                   <HelpCircle size={14} /> {t.askMe}
