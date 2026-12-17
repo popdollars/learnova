@@ -4,369 +4,93 @@ import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, ArrowRight, Check, LoaderCircle, AlertCircle,
   RotateCcw, Sparkles, Send, Globe, BookOpen,
-  MessageCircle, X, Network, ClipboardCheck,
+  MessageCircle, X, Network, ClipboardCheck, Lightbulb,
+  HelpCircle, Plus, ListChecks, Zap, Play,
 } from 'lucide-react'
 import type { ApiResult } from '../types'
 
-type Doc = {
-  id: string
-  file_name: string
-  ai_course_title?: string
-  ai_subject?: string
-  ai_summary?: string
-  processing_status?: string
-}
+type Doc = { id: string; file_name: string; ai_course_title?: string; ai_subject?: string; ai_summary?: string; processing_status?: string }
 type QuizQ = { question: string; options: string[]; correctIndex: number; feedback: string }
-type Diagram = {
-  type?: string
-  title?: string
-  nodes?: { id: string; label: string; sub?: string }[]
-  edges?: { from: string; to: string; label?: string }[]
-}
+type Diagram = { type?: string; title?: string; nodes?: { id: string; label: string; sub?: string }[]; edges?: { from: string; to: string; label?: string }[] }
 type Definition = { term: string; definition?: string; easy?: string; analogy?: string }
 type Example = { title?: string; body?: string }
-type Unit = {
-  id: string
-  number: number
-  title: string
-  subtitle?: string
+type Extras = {
+  explainSimple?: string | null
+  hints?: string[]
+  extraExamples?: Example[]
+  extraQuizzes?: QuizQ[]
+  extraDiagrams?: Diagram[]
+  extraDeep?: string[]
+  analogies?: Record<string, string>
+}
+type UnitOutline = { id: string; number: number; title: string; description?: string }
+type UnitFull = {
   summary?: string
   keyPoints?: string[]
   definitions?: Definition[]
   examples?: Example[]
   formula?: string
   tools?: string[]
-  diagram?: Diagram
-  quiz: QuizQ[]
+  diagram?: Diagram | null
+  microDrill?: QuizQ[]
+  quiz?: QuizQ[]
   deep?: string
+  extras?: Extras
 }
-type FinalExam = {
-  title?: string
-  description?: string
-  mcqs: QuizQ[]
-  typed: { question: string; answer: string }[]
-}
-type Pathway = {
-  topic: string
-  title: string
-  estimatedMinutes?: number
-  units: Unit[]
-  finalExam?: FinalExam
-}
+type Unit = UnitOutline & UnitFull
+type FinalExam = { title?: string; description?: string; mcqs: QuizQ[]; typed: { question: string; answer: string }[] }
+type Pathway = { topic: string; title: string; estimatedMinutes?: number; units: Unit[]; finalExam?: FinalExam; hash?: string; language?: string }
 type Lang = 'EN' | 'RW' | 'FR'
 
-const UI: Record<Lang, Record<string, string>> = {
-  EN: {
-    spaceKicker: 'Vibe Learning Space',
-    greeting: "Hi, I'm Jonathan. What do you want to study today?",
-    subGreeting: 'Give me a topic or upload a document — I will build a school-like course with real units and a final exam.',
-    placeholder: 'Type any topic, e.g. ODK, Physics, Excel 2007…',
-    noDocs: 'No documents yet. You can still type any topic above.',
-    uploadFirst: 'Upload a document',
-    tryThese: 'Your courses:',
-    startVibe: 'Start course',
-    notFound: 'Not in saved courses — generate a fresh course for this topic:',
-    generateFree: 'Generate course for',
-    back: 'Back',
-    pace: 'Pace',
-    paceFlow: 'Flow',
-    paceSprint: 'Sprint',
-    paceDeep: 'Deep Dive',
-    topic: 'Course',
-    unit: 'Unit',
-    mastered: 'Mastered',
-    visualPathway: 'Units',
-    completed: 'Covered',
-    active: 'Active',
-    next: 'Next',
-    prevUnit: 'Previous unit',
-    nextUnit: 'Next unit',
-    finishCourse: 'Finish course',
-    finalTest: 'Final test',
-    finalExam: 'Final exam',
-    building: 'Building your course…',
-    analysing: 'Jonathan is analysing',
-    designing: 'and designing your units…',
-    failed: 'Course could not be generated',
-    tryAgain: 'Try again',
-    correct: 'Correct.',
-    askAI: 'Ask Jonathan',
-    askPlaceholder: 'Ask anything, or say "give a diagram", "switch to Physics"…',
-    wrongHelp: 'Not quite — here is the explanation:',
-    freeToGo: 'You can still continue freely.',
-    deepDetails: 'Deep Dive',
-    keyPoints: 'Key points',
-    definitions: 'Definitions',
-    examples: 'Examples',
-    formula: 'Formula',
-    tools: 'Tools',
-    diagramLabel: 'Diagram',
-    expandDeep: 'Expanding Deep Dive…',
-    generalMode: 'General AI',
-    classMode: 'In class',
-    unitQuiz: 'Unit quiz',
-    coveredUnits: 'units covered',
-    allCovered: 'All units covered',
-    missingUnits: 'Still missing',
-    showAll: 'All',
-    showMissing: 'Missing only',
-    finalScore: 'Final score',
-    typedQuestions: 'Written questions',
-    showAnswer: 'Show answer',
-    submitFinal: 'Finish exam',
-    simplify: 'Simplify',
-    example: 'Example',
-    diagram: 'Diagram',
-    makeTest: 'Make test',
-    sharedSummary: '✓ Shared summary',
-    freshSummary: '✓ Fresh summary — shared with your class',
-  },
-  RW: {
-    spaceKicker: 'Ahantu ho Kwiga Vibe',
-    greeting: 'Muraho, ni Jonathan. Ni iki ushaka kwiga uyu munsi?',
-    subGreeting: 'Mbwira ikiganiro cyangwa ohereza inyandiko — nzakubakira isomo rya kaminuza rifite ibice nyabyo n’ikizamini cya nyuma.',
-    placeholder: 'Andika ikiganiro, urugero: ODK, Excel 2007…',
-    noDocs: 'Nta nyandiko ufite, ariko ushobora kwandika ikiganiro hejuru.',
-    uploadFirst: 'Ohereza inyandiko',
-    tryThese: 'Amasomo yawe:',
-    startVibe: 'Tangira isomo',
-    notFound: 'Ntabwo kiri mu masomo yawe — kora isomo rishya:',
-    generateFree: 'Kora isomo kuri',
-    back: 'Subira inyuma',
-    pace: 'Ijwi',
-    paceFlow: 'Gutembera',
-    paceSprint: 'Vuba',
-    paceDeep: 'Byimbitse',
-    topic: 'Isomo',
-    unit: 'Igice',
-    mastered: 'Byatsindiwe',
-    visualPathway: 'Ibyici',
-    completed: 'Byakozwe',
-    active: 'Bikora',
-    next: 'Bikurikira',
-    prevUnit: 'Igice gishize',
-    nextUnit: 'Igice gikurikira',
-    finishCourse: 'Rangiza isomo',
-    finalTest: 'Ikizamini cya nyuma',
-    finalExam: 'Ikizamini cya nyuma',
-    building: 'Turakora isomo ryawe…',
-    analysing: 'Jonathan arasuzuma',
-    designing: 'kandi agenda gushushanya ibyici…',
-    failed: 'Isomo ntiryashobotse',
-    tryAgain: 'Gerageza ukundi',
-    correct: 'Byiza.',
-    askAI: 'Baza Jonathan',
-    askPlaceholder: 'Baza ikintu cyose, cyangwa uvuge "hindura ikiganiro"…',
-    wrongHelp: 'Si byo — dore igisobanuro:',
-    freeToGo: 'Ushobora gukomeza nta kibazo.',
-    deepDetails: 'Byimbitse',
-    keyPoints: 'Ingingo z’ingenzi',
-    definitions: 'Ibisobanuro',
-    examples: 'Ingero',
-    formula: 'Formula',
-    tools: 'Ibikoresho',
-    diagramLabel: 'Igishushanyo',
-    expandDeep: 'Turimo kwagura Byimbitse…',
-    generalMode: 'AI Rusange',
-    classMode: 'Muri class',
-    unitQuiz: 'Ikizamini cy’igice',
-    coveredUnits: 'ibyici byakozwe',
-    allCovered: 'Ibyici byose byakozwe',
-    missingUnits: 'Bisigaye',
-    showAll: 'Byose',
-    showMissing: 'Ibisigaye gusa',
-    finalScore: 'Amanota ya nyuma',
-    typedQuestions: 'Ibibazo byanditse',
-    showAnswer: 'Reba igisubizo',
-    submitFinal: 'Rangiza ikizamini',
-    simplify: 'Byoroshye',
-    example: 'Urugero',
-    diagram: 'Igishushanyo',
-    makeTest: 'Kora ikizamini',
-    sharedSummary: '✓ Incamake isangiwe',
-    freshSummary: '✓ Incamake nshya — isangiwe n’ishuri ryawe',
-  },
-  FR: {
-    spaceKicker: 'Espace Vibe Learning',
-    greeting: "Salut, je suis Jonathan. Qu'est-ce que tu veux étudier aujourd'hui ?",
-    subGreeting: 'Donne-moi un sujet ou téléverse un document — je construis un cours scolaire avec de vraies unités et un examen final.',
-    placeholder: 'Écris un sujet, ex. ODK, Physique, Excel 2007…',
-    noDocs: "Pas encore de documents, mais tu peux taper un sujet.",
-    uploadFirst: 'Téléverser un document',
-    tryThese: 'Tes cours :',
-    startVibe: 'Commencer le cours',
-    notFound: "Pas dans tes cours — génère un nouveau cours :",
-    generateFree: 'Générer le cours pour',
-    back: 'Retour',
-    pace: 'Rythme',
-    paceFlow: 'Flow',
-    paceSprint: 'Rapide',
-    paceDeep: 'Approfondi',
-    topic: 'Cours',
-    unit: 'Unité',
-    mastered: 'Maîtrisé',
-    visualPathway: 'Unités',
-    completed: 'Couvert',
-    active: 'Actif',
-    next: 'Suivant',
-    prevUnit: 'Unité précédente',
-    nextUnit: 'Unité suivante',
-    finishCourse: 'Terminer le cours',
-    finalTest: 'Test final',
-    finalExam: 'Examen final',
-    building: 'Construction de ton cours…',
-    analysing: 'Jonathan analyse',
-    designing: 'et prépare tes unités…',
-    failed: 'Le cours n’a pas pu être généré',
-    tryAgain: 'Réessayer',
-    correct: 'Correct.',
-    askAI: 'Demander à Jonathan',
-    askPlaceholder: 'Pose une question, ou dis "change de sujet"…',
-    wrongHelp: "Pas tout à fait — voici l'explication :",
-    freeToGo: 'Tu peux continuer librement.',
-    deepDetails: 'Approfondi',
-    keyPoints: 'Points clés',
-    definitions: 'Définitions',
-    examples: 'Exemples',
-    formula: 'Formule',
-    tools: 'Outils',
-    diagramLabel: 'Schéma',
-    expandDeep: 'Approfondissement…',
-    generalMode: 'IA générale',
-    classMode: 'En classe',
-    unitQuiz: 'Quiz de l’unité',
-    coveredUnits: 'unités couvertes',
-    allCovered: 'Toutes les unités couvertes',
-    missingUnits: 'Encore manquantes',
-    showAll: 'Tout',
-    showMissing: 'Manquants seulement',
-    finalScore: 'Score final',
-    typedQuestions: 'Questions écrites',
-    showAnswer: 'Voir la réponse',
-    submitFinal: 'Terminer l’examen',
-    simplify: 'Simplifier',
-    example: 'Exemple',
-    diagram: 'Schéma',
-    makeTest: 'Faire un test',
-    sharedSummary: '✓ Résumé partagé',
-    freshSummary: '✓ Nouveau résumé — partagé avec ta classe',
-  },
+const C = {
+  bg: '#0f172a',
+  card: '#1a2337',
+  card2: '#1e2a44',
+  line: 'rgba(255,255,255,0.08)',
+  text: '#f1f5f9',
+  muted: '#94a3b8',
+  green: '#4ade80',
+  greenSoft: 'rgba(74,222,128,0.10)',
+  amber: '#fbbf24',
+  amberSoft: 'rgba(251,191,36,0.10)',
+  blue: '#60a5fa',
+  blueSoft: 'rgba(96,165,250,0.10)',
+  purple: '#a78bfa',
+  purpleSoft: 'rgba(167,139,250,0.10)',
+  red: '#f87171',
+  redSoft: 'rgba(248,113,113,0.10)',
 }
 
-const CACHE_KEY = (id: string, lang: Lang) => `learnova_vibe_path_v9_${lang}_${id}`
-const COVERED_KEY = (id: string, lang: Lang) => `learnova_covered_units_v9_${lang}_${id}`
+const CACHE_KEY = (id: string, lang: Lang) => `learnova_vibe_path_v10_${lang}_${id}`
+const COVERED_KEY = (id: string, lang: Lang) => `learnova_covered_units_v10_${lang}_${id}`
+const SESSION_KEY = 'learnova_vibe_session'
 
-function normalizePath(raw: any, fallbackTitle: string): Pathway | null {
-  if (!raw) return null
-  const unitsRaw = Array.isArray(raw.units)
-    ? raw.units
-    : Array.isArray(raw.chapters)
-      ? raw.chapters
-      : []
-  if (unitsRaw.length === 0) return null
+type VibeSession = {
+  activeDocId: string | null
+  activeGoal: string
+  unitIdx: number
+  lang: Lang
+}
 
-  const units: Unit[] = unitsRaw.map((u: any, i: number) => {
-    const isOldShape =
-      !Array.isArray(u.keyPoints) && (u.summary || u.easyDefinition || u.analogy || u.concepts || u.example)
-    const mappedQuiz = Array.isArray(u.quiz) ? u.quiz : Array.isArray(u.check) ? u.check : []
-    const mappedDefs = Array.isArray(u.definitions)
-      ? u.definitions
-      : isOldShape && (u.easyDefinition || u.analogy)
-        ? [{
-            term: String(u.title || `Unit ${i + 1}`),
-            definition: String(u.summary || ''),
-            easy: String(u.easyDefinition || ''),
-            analogy: String(u.analogy || ''),
-          }]
-        : []
-    const mappedExamples = Array.isArray(u.examples)
-      ? u.examples
-      : isOldShape && u.example
-        ? [{ title: 'Example', body: String(u.example || '') }]
-        : []
-    const mappedKeyPoints = Array.isArray(u.keyPoints)
-      ? u.keyPoints
-      : Array.isArray(u.concepts)
-        ? u.concepts
-        : []
+function loadSession(): VibeSession | null {
+  try {
+    const r = localStorage.getItem(SESSION_KEY)
+    if (!r) return null
+    const s = JSON.parse(r)
+    if (!s || typeof s !== 'object') return null
     return {
-      id: String(u.id || `u${i + 1}`),
-      number: Number.isFinite(u.number) ? u.number : i + 1,
-      title: String(u.title || `Unit ${i + 1}`),
-      subtitle: String(u.subtitle || ''),
-      summary: String(u.summary || ''),
-      keyPoints: mappedKeyPoints.map(String),
-      definitions: mappedDefs.map((d: any) => ({
-        term: String(d.term || ''),
-        definition: String(d.definition || ''),
-        easy: String(d.easy || ''),
-        analogy: String(d.analogy || ''),
-      })),
-      examples: mappedExamples.map((ex: any) => ({
-        title: String(ex.title || 'Example'),
-        body: String(ex.body || ''),
-      })),
-      formula: String(u.formula || ''),
-      tools: Array.isArray(u.tools) ? u.tools.map(String) : [],
-      diagram: u.diagram
-        ? {
-            type: String(u.diagram.type || 'flow'),
-            title: String(u.diagram.title || ''),
-            nodes: Array.isArray(u.diagram.nodes)
-              ? u.diagram.nodes.map((n: any, ni: number) => ({
-                  id: String(n.id || `n${ni + 1}`),
-                  label: String(n.label || ''),
-                  sub: String(n.sub || ''),
-                }))
-              : [],
-            edges: Array.isArray(u.diagram.edges)
-              ? u.diagram.edges.map((e: any) => ({
-                  from: String(e.from || ''),
-                  to: String(e.to || ''),
-                  label: String(e.label || ''),
-                }))
-              : [],
-          }
-        : undefined,
-      quiz: mappedQuiz.map((q: any) => ({
-        question: String(q.question || ''),
-        options:
-          Array.isArray(q.options) && q.options.length >= 2 ? q.options.map(String) : ['Yes', 'No'],
-        correctIndex: Number.isFinite(q.correctIndex) ? q.correctIndex : 0,
-        feedback: String(q.feedback || ''),
-      })),
-      deep: String(u.deep || ''),
+      activeDocId: typeof s.activeDocId === 'string' ? s.activeDocId : null,
+      activeGoal: typeof s.activeGoal === 'string' ? s.activeGoal : '',
+      unitIdx: Number.isFinite(s.unitIdx) ? s.unitIdx : 0,
+      lang: (s.lang === 'EN' || s.lang === 'RW' || s.lang === 'FR') ? s.lang : 'EN',
     }
-  })
-
-  const feRaw = raw.finalExam || raw.final_exam || raw.finalTest || {}
-  const finalExam: FinalExam = {
-    title: String(feRaw.title || 'Final exam'),
-    description: String(feRaw.description || 'Covers all units'),
-    mcqs: Array.isArray(feRaw.mcqs)
-      ? feRaw.mcqs.map((q: any) => ({
-          question: String(q.question || ''),
-          options:
-            Array.isArray(q.options) && q.options.length >= 2 ? q.options.map(String) : ['Yes', 'No'],
-          correctIndex: Number.isFinite(q.correctIndex) ? q.correctIndex : 0,
-          feedback: String(q.feedback || ''),
-        }))
-      : [],
-    typed: Array.isArray(feRaw.typed)
-      ? feRaw.typed.map((q: any) => ({
-          question: String(q.question || ''),
-          answer: String(q.answer || ''),
-        }))
-      : [],
-  }
-
-  return {
-    topic: String(raw.topic || fallbackTitle),
-    title: String(raw.title || fallbackTitle),
-    estimatedMinutes: Number(raw.estimatedMinutes) || Math.max(8, units.length * 2),
-    units,
-    finalExam,
-  }
+  } catch { return null }
+}
+function saveSession(s: VibeSession) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)) } catch {}
+}
+function clearSession() {
+  try { localStorage.removeItem(SESSION_KEY) } catch {}
 }
 
 function loadCache(id: string, lang: Lang): Pathway | null {
@@ -376,57 +100,172 @@ function loadCache(id: string, lang: Lang): Pathway | null {
     const p = JSON.parse(r) as Pathway
     if (!p || !Array.isArray(p.units) || p.units.length < 2) return null
     return p
-  } catch {
-    return null
-  }
+  } catch { return null }
 }
 function saveCache(id: string, lang: Lang, data: Pathway) {
-  try {
-    localStorage.setItem(CACHE_KEY(id, lang), JSON.stringify(data))
-  } catch {}
+  try { localStorage.setItem(CACHE_KEY(id, lang), JSON.stringify(data)) } catch {}
 }
 function loadCovered(id: string, lang: Lang): Record<string, boolean> {
   try {
     const r = localStorage.getItem(COVERED_KEY(id, lang))
     return r ? (JSON.parse(r) as Record<string, boolean>) : {}
-  } catch {
-    return {}
-  }
+  } catch { return {} }
 }
 function saveCovered(id: string, lang: Lang, data: Record<string, boolean>) {
-  try {
-    localStorage.setItem(COVERED_KEY(id, lang), JSON.stringify(data))
-  } catch {}
-}
-function detectSwitch(raw: string): string | null {
-  const txt = raw.trim()
-  if (/^SWITCH_TOPIC:/i.test(txt)) return txt.replace(/^SWITCH_TOPIC:\s*/i, '').trim() || null
-  const m = txt.match(/(?:switch|change|go)\s+(?:topic|course|subject|problem)?\s*(?:to)?\s*[:,-]?\s*(.+)/i)
-  if (m && m[1] && m[1].trim().length >= 2) return m[1].trim()
-  const rw = txt.match(/hindura\s+(?:ikiganiro|isomo|sujet)?\s*[:,-]?\s*(.+)/i)
-  if (rw && rw[1] && rw[1].trim().length >= 2) return rw[1].trim()
-  return null
+  try { localStorage.setItem(COVERED_KEY(id, lang), JSON.stringify(data)) } catch {}
 }
 
-const DiagramView = ({ diagram, label }: { diagram: Diagram; label: string }) => {
+const UI: Record<Lang, Record<string, string>> = {
+  EN: {
+    back: 'Back', greeting: "Hi, I'm Jonathan. What do you want to study today?",
+    subGreeting: 'Type a topic or open a document. I will build a school-like course.',
+    placeholder: 'e.g. ODK, Physics, Excel 2007…',
+    buildingOutline: 'Building outline…', analysing: 'Jonathan is reading', designing: 'and finding the chapters…',
+    outlineFailed: 'Could not build outline', tryAgain: 'Try again',
+    unitLabel: 'Unit', of: 'of', covered: 'Covered', active: 'Active', next: 'Next',
+    showAll: 'All', showMissing: 'Missing only', allCovered: 'All units covered',
+    sharedBadge: '✓ Shared — from your class', freshBadge: '✓ Fresh — now shared',
+    finalExam: 'Final exam', generateFinalExam: 'Generate final exam', buildingExam: 'Building final exam…',
+    finalScore: 'Score', typedQuestions: 'Written questions', showAnswer: 'Show answer', submitExam: 'Finish exam',
+    prevUnit: 'Previous', nextUnit: 'Next',
+    generateUnit: 'Generate this unit', buildingUnit: 'Building this unit…',
+    unitNotGenerated: 'This unit has not been generated yet.',
+    unitNotGeneratedDesc: 'Tap the button to build the summary, definitions, examples, and quizzes for this unit. It will be saved for your whole class.',
+    chipExplainSimple: "Explain like I'm 10", chipDiagram: 'Show diagram', chipHint: 'Hint',
+    chipExample: 'Another example', chipTest: 'Test me', chipDeep: 'More depth', chipAnalogy: 'Real-life analogy',
+    chipWalk: 'Walk me through it', chipExplainArrows: 'Explain the arrows',
+    lblSummary: 'Summary', lblKeyPoints: 'Key points', lblDefinitions: 'Definitions',
+    lblExamples: 'Examples', lblFormula: 'Formula', lblTools: 'Tools', lblDiagram: 'Diagram',
+    lblMicroDrill: 'Rapid drill', lblQuiz: 'Unit quiz', lblDeep: 'Deep dive',
+    explainSimple: 'Simpler version', hints: 'Hint', extraExample: 'Another example', extraQuiz: 'Extra test',
+    units: 'Units', addUnit: '+ Add a unit', addUnitPrompt: 'What unit do you want to add?',
+    addUnitPlaceholder: 'e.g. ODK Briefcase troubleshooting', addUnitConfirm: 'Add', addUnitCancel: 'Cancel', addingUnit: 'Adding…',
+    progress: 'Progress', testMe: 'Test me on this unit', hintMe: 'Hint for this unit', askMe: 'Ask a question',
+    askAI: 'Ask Jonathan', classMode: 'In class', generalMode: 'General AI', close: 'Close',
+    askPlaceholder: 'Ask anything…', thinking: 'Thinking…',
+    correct: 'Correct.', wrongHelp: 'Not quite — explanation:',
+    noDocs: 'No documents yet. You can still type a topic above.',
+    uploadFirst: 'Upload a document', startCourse: 'Start course',
+    notFound: 'Not in your saved courses — generate a fresh one:',
+    generateFree: 'Generate course for',
+    needMoreUnits: 'Generate at least 3 units first so the exam has content to test you on.',
+    unitPlaceholder: 'Not built yet',
+  },
+  RW: {
+    back: 'Subira inyuma', greeting: 'Muraho, ni Jonathan. Ni iki ushaka kwiga uyu munsi?',
+    subGreeting: 'Andika ikiganiro cyangwa fungura inyandiko. Nzakubakira isomo rya shuri.',
+    placeholder: 'Urugero: ODK, Excel 2007…',
+    buildingOutline: 'Turakora urutonde rw’ibyici…', analysing: 'Jonathan arasoma', designing: 'kandi arashaka ibyici…',
+    outlineFailed: 'Ntibyashobotse gukora urutonde', tryAgain: 'Gerageza ukundi',
+    unitLabel: 'Igice', of: 'kuri', covered: 'Byakozwe', active: 'Bikora', next: 'Bikurikira',
+    showAll: 'Byose', showMissing: 'Ibisigaye', allCovered: 'Ibyici byose byakozwe',
+    sharedBadge: '✓ Byasangiwe — n’ishuri ryawe', freshBadge: '✓ Bishya — byasangiwe',
+    finalExam: 'Ikizamini cya nyuma', generateFinalExam: 'Kora ikizamini cya nyuma', buildingExam: 'Turakora ikizamini…',
+    finalScore: 'Amanota', typedQuestions: 'Ibibazo byanditse', showAnswer: 'Reba igisubizo', submitExam: 'Rangiza ikizamini',
+    prevUnit: 'Gishize', nextUnit: 'Gikurikira',
+    generateUnit: 'Kora iki gice', buildingUnit: 'Turakora iki gice…',
+    unitNotGenerated: 'Iki gice ntikirakorwa.',
+    unitNotGeneratedDesc: 'Kanda kuri buto kugira ngo ubone incamake, ibisobanuro, ingero, n’ibizamini by’iki gice. Bizabitswe ku ishuri ryawe.',
+    chipExplainSimple: 'Sobanura nk’umwana', chipDiagram: 'Erekana igishushanyo', chipHint: 'Inama',
+    chipExample: 'Urundi rugero', chipTest: 'Ngerageze', chipDeep: 'Ibirenzeho', chipAnalogy: 'Ingero y’ubuzima',
+    chipWalk: 'Mbisobanurire', chipExplainArrows: 'Sobanura amashusho',
+    lblSummary: 'Incamake', lblKeyPoints: 'Ingingo z’ingenzi', lblDefinitions: 'Ibisobanuro',
+    lblExamples: 'Ingero', lblFormula: 'Formula', lblTools: 'Ibikoresho', lblDiagram: 'Igishushanyo',
+    lblMicroDrill: 'Imyitozo yihuse', lblQuiz: 'Ikizamini cy’igice', lblDeep: 'Byimbitse',
+    explainSimple: 'Incamake yoroshye', hints: 'Inama', extraExample: 'Urundi rugero', extraQuiz: 'Ikizamini cyongeweho',
+    units: 'Ibyici', addUnit: '+ Ongeraho igice', addUnitPrompt: 'Ni ikihe gice ushaka kongeraho?',
+    addUnitPlaceholder: 'Urugero: ODK Briefcase troubleshooting', addUnitConfirm: 'Ongeraho', addUnitCancel: 'Hagarika', addingUnit: 'Turongeraho…',
+    progress: 'Intambwe', testMe: 'Ngerageze kuri iki gice', hintMe: 'Inama y’iki gice', askMe: 'Baza ikibazo',
+    askAI: 'Baza Jonathan', classMode: 'Muri class', generalMode: 'AI Rusange', close: 'Funga',
+    askPlaceholder: 'Baza ikintu cyose…', thinking: 'Aratekereza…',
+    correct: 'Byiza.', wrongHelp: 'Si byo — igisobanuro:',
+    noDocs: 'Nta nyandiko ufite. Ushobora kwandika ikiganiro hejuru.',
+    uploadFirst: 'Ohereza inyandiko', startCourse: 'Tangira isomo',
+    notFound: 'Ntabwo kiri mu masomo yawe — kora ishisha:',
+    generateFree: 'Kora isomo kuri',
+    needMoreUnits: 'Banza ukore nibura ibyici 3 kugira ngo ikizamini kigire ibyo kugerageza.',
+    unitPlaceholder: 'Ntikirakorwa',
+  },
+  FR: {
+    back: 'Retour', greeting: "Salut, je suis Jonathan. Qu'est-ce que tu veux étudier ?",
+    subGreeting: 'Tape un sujet ou ouvre un document. Je construis un cours scolaire.',
+    placeholder: 'ex. ODK, Physique, Excel 2007…',
+    buildingOutline: 'Construction du plan…', analysing: 'Jonathan lit', designing: 'et trouve les chapitres…',
+    outlineFailed: 'Le plan n’a pas pu être créé', tryAgain: 'Réessayer',
+    unitLabel: 'Unité', of: 'sur', covered: 'Couvert', active: 'Actif', next: 'Suivant',
+    showAll: 'Tout', showMissing: 'Manquants', allCovered: 'Toutes les unités couvertes',
+    sharedBadge: '✓ Partagé — de ta classe', freshBadge: '✓ Nouveau — partagé',
+    finalExam: 'Examen final', generateFinalExam: 'Générer l’examen final', buildingExam: 'Construction de l’examen…',
+    finalScore: 'Score', typedQuestions: 'Questions écrites', showAnswer: 'Voir la réponse', submitExam: 'Terminer l’examen',
+    prevUnit: 'Précédent', nextUnit: 'Suivant',
+    generateUnit: 'Générer cette unité', buildingUnit: 'Construction de l’unité…',
+    unitNotGenerated: 'Cette unité n’a pas encore été générée.',
+    unitNotGeneratedDesc: 'Appuie pour générer le résumé, les définitions, les exemples et les quiz de cette unité. Ce sera sauvegardé pour ta classe.',
+    chipExplainSimple: 'Explique comme à un enfant', chipDiagram: 'Voir le schéma', chipHint: 'Indice',
+    chipExample: 'Un autre exemple', chipTest: 'Teste-moi', chipDeep: 'Plus de profondeur', chipAnalogy: 'Analogie du quotidien',
+    chipWalk: 'Explique-moi', chipExplainArrows: 'Explique les flèches',
+    lblSummary: 'Résumé', lblKeyPoints: 'Points clés', lblDefinitions: 'Définitions',
+    lblExamples: 'Exemples', lblFormula: 'Formule', lblTools: 'Outils', lblDiagram: 'Schéma',
+    lblMicroDrill: 'Drill rapide', lblQuiz: 'Quiz de l’unité', lblDeep: 'Approfondissement',
+    explainSimple: 'Version plus simple', hints: 'Indice', extraExample: 'Autre exemple', extraQuiz: 'Test supplémentaire',
+    units: 'Unités', addUnit: '+ Ajouter une unité', addUnitPrompt: 'Quelle unité veux-tu ajouter ?',
+    addUnitPlaceholder: 'ex. ODK Briefcase troubleshooting', addUnitConfirm: 'Ajouter', addUnitCancel: 'Annuler', addingUnit: 'Ajout…',
+    progress: 'Progression', testMe: 'Teste-moi sur cette unité', hintMe: 'Indice pour cette unité', askMe: 'Poser une question',
+    askAI: 'Demander à Jonathan', classMode: 'En classe', generalMode: 'IA générale', close: 'Fermer',
+    askPlaceholder: 'Pose une question…', thinking: 'Réflexion…',
+    correct: 'Correct.', wrongHelp: 'Pas tout à fait — explication :',
+    noDocs: 'Pas encore de documents. Tu peux taper un sujet.',
+    uploadFirst: 'Téléverser un document', startCourse: 'Commencer',
+    notFound: 'Pas dans tes cours — génère un nouveau :',
+    generateFree: 'Générer le cours pour',
+    needMoreUnits: 'Génère au moins 3 unités pour que l’examen ait du contenu.',
+    unitPlaceholder: 'Pas encore construit',
+  },
+}
+
+const DiagramView = ({ diagram, label, onExplain }: { diagram: Diagram; label: string; onExplain?: () => void }) => {
   if (!diagram || !diagram.nodes || diagram.nodes.length === 0) return null
   return (
-    <div style={{ marginBottom: 18, padding: 16, borderRadius: 14, background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.25)' }}>
-      <div style={{ fontSize: 11, color: '#93c5fd', fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-        <Network size={13} /> {label}: {diagram.title || ''}
+    <div style={{ padding: 16, borderRadius: 14, background: C.blueSoft, border: `1px solid rgba(96,165,250,0.35)` }}>
+      <div style={{ fontSize: 11, color: C.blue, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Network size={13} /> {label}{diagram.title ? `: ${diagram.title}` : ''}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
         {diagram.nodes.map((n, i) => (
           <div key={n.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ minWidth: 120, padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.12)' }}>
+            <div style={{ minWidth: 120, padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.05)', border: `1px solid rgba(96,165,250,0.35)` }}>
               <div style={{ fontSize: 13, fontWeight: 800 }}>{n.label}</div>
-              {n.sub && <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{n.sub}</div>}
+              {n.sub && <div style={{ fontSize: 10.5, color: C.muted }}>{n.sub}</div>}
             </div>
             {i < diagram.nodes.length - 1 && <ArrowRight size={14} color="#64748b" />}
           </div>
         ))}
       </div>
+      {onExplain && (
+        <button onClick={onExplain} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, background: 'transparent', color: C.blue, border: `1px solid rgba(96,165,250,0.4)`, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <HelpCircle size={12} /> Explain the arrows
+        </button>
+      )}
     </div>
+  )
+}
+
+function Chip({
+  icon: Icon, label, color, onClick, busy, done,
+}: {
+  icon: any; label: string; color: 'green' | 'amber' | 'blue' | 'purple'
+  onClick: () => void; busy?: boolean; done?: boolean
+}) {
+  const map = { green: C.green, amber: C.amber, blue: C.blue, purple: C.purple }
+  const soft = { green: C.greenSoft, amber: C.amberSoft, blue: C.blueSoft, purple: C.purpleSoft }
+  const c = map[color]
+  const s = soft[color]
+  if (done) return null
+  return (
+    <button onClick={onClick} disabled={busy} style={{ padding: '7px 12px', borderRadius: 999, background: s, color: c, border: `1px solid ${c}44`, fontSize: 12, fontWeight: 700, cursor: busy ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {busy ? <LoaderCircle size={12} className="spin" /> : <Icon size={12} />}
+      {label}
+    </button>
   )
 }
 
@@ -450,16 +289,21 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
   const [activeGoal, setActiveGoal] = useState('')
 
   const [path, setPath] = useState<Pathway | null>(null)
-  const [pace, setPace] = useState<'flow' | 'sprint' | 'deep'>('flow')
   const [unitIdx, setUnitIdx] = useState(0)
   const [showFinal, setShowFinal] = useState(false)
   const [covered, setCovered] = useState<Record<string, boolean>>({})
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [genError, setGenError] = useState('')
   const [generating, setGenerating] = useState(false)
-  const isGeneratingRef = useRef(false)
+  const [generatingUnitId, setGeneratingUnitId] = useState<string | null>(null)
+  const [generatingExam, setGeneratingExam] = useState(false)
   const [onlyMissing, setOnlyMissing] = useState(false)
-  const [sharedSummary, setSharedSummary] = useState(false)
+  const [sharedOutline, setSharedOutline] = useState(false)
+  const [unitShared, setUnitShared] = useState<Record<string, boolean>>({})
+
+  const [showAddUnit, setShowAddUnit] = useState(false)
+  const [addUnitPrompt, setAddUnitPrompt] = useState('')
+  const [addingUnit, setAddingUnit] = useState(false)
 
   const [chatOpen, setChatOpen] = useState(false)
   const [chatMode, setChatMode] = useState<'class' | 'general'>('class')
@@ -467,59 +311,37 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
   const [chatBusy, setChatBusy] = useState(false)
   const [messages, setMessages] = useState<{ role: 'user' | 'ai'; text: string; diagram?: any; test?: any }[]>([])
 
-  const [expanding, setExpanding] = useState(false)
-  const expandedRef = useRef<Record<string, boolean>>({})
+  const [extrasBusy, setExtrasBusy] = useState<Record<string, boolean>>({})
 
+  const isGeneratingRef = useRef(false)
+  const hydratedRef = useRef(false)
+
+  useEffect(() => { try { localStorage.setItem('learnova_vibe_lang', lang) } catch {} }, [lang])
+
+  /* Session save on every change */
   useEffect(() => {
-    try {
-      localStorage.setItem('learnova_vibe_lang', lang)
-    } catch {}
-  }, [lang])
-
-  const cacheId = activeDocId || `topic_${(activeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
-  useEffect(() => {
-    setCovered(loadCovered(cacheId, lang))
-  }, [cacheId, lang])
-
-  const markCovered = useCallback(
-    (unitId: string) => {
-      setCovered((prev) => {
-        if (prev[unitId]) return prev
-        const next = { ...prev, [unitId]: true }
-        saveCovered(cacheId, lang, next)
-        return next
-      })
-    },
-    [cacheId, lang]
-  )
+    if (phase !== 'pathway') return
+    saveSession({ activeDocId, activeGoal, unitIdx, lang })
+  }, [phase, activeDocId, activeGoal, unitIdx, lang])
 
   const loadDocs = useCallback(async () => {
-    setLoadingDocs(true)
-    setError('')
+    setLoadingDocs(true); setError('')
     try {
       const res = await api('/api/documents')
       const list = ((res.documents || []) as any[]).filter((d: any) => d.processing_status === 'completed') as Doc[]
       setDocs(list)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load your learning space.')
-    } finally {
-      setLoadingDocs(false)
-    }
+    } finally { setLoadingDocs(false) }
   }, [api])
 
-  useEffect(() => {
-    void loadDocs()
-  }, [loadDocs])
+  useEffect(() => { void loadDocs() }, [loadDocs])
 
   const chips = useMemo(() => {
-    const seen = new Set<string>()
-    const out: string[] = []
+    const seen = new Set<string>(); const out: string[] = []
     for (const d of docs) {
       const s = (d.ai_subject || '').trim()
-      if (s && !seen.has(s.toLowerCase())) {
-        seen.add(s.toLowerCase())
-        out.push(s)
-      }
+      if (s && !seen.has(s.toLowerCase())) { seen.add(s.toLowerCase()); out.push(s) }
       if (out.length >= 4) break
     }
     return out.length ? out : ['ODK Mobile Data', 'Microsoft Excel', 'ICT Skills', 'Physics']
@@ -528,577 +350,447 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
   const matches = useMemo(() => {
     const q = goal.trim().toLowerCase()
     if (!q) return []
-    return docs.filter(
-      (d) =>
-        (d.ai_course_title || '').toLowerCase().includes(q) ||
-        (d.ai_subject || '').toLowerCase().includes(q) ||
-        (d.file_name || '').toLowerCase().includes(q) ||
-        (d.ai_summary || '').toLowerCase().includes(q)
-    )
+    return docs.filter(d =>
+      (d.ai_course_title || '').toLowerCase().includes(q) ||
+      (d.ai_subject || '').toLowerCase().includes(q) ||
+      (d.file_name || '').toLowerCase().includes(q) ||
+      (d.ai_summary || '').toLowerCase().includes(q))
   }, [docs, goal])
 
-  const generatePathway = useCallback(
-    async (d: Doc | null, targetLang: Lang, freeGoal?: string) => {
-      if (isGeneratingRef.current) return
-      isGeneratingRef.current = true
-      setGenerating(true)
-      setGenError('')
-      try {
-        const resp: any = await api('/api/ai/generate-pathway', {
-          method: 'POST',
-          body: JSON.stringify({
-            documentId: d?.id,
-            courseId: d?.id,
-            language: targetLang,
-            goal: freeGoal,
-            topic: freeGoal,
-          }),
-        })
-        const raw = resp?.lesson ?? resp?.pathway ?? resp
-        const norm = normalizePath(raw, freeGoal || d?.ai_course_title || d?.file_name || 'Vibe Learning')
-        if (!norm) throw new Error('The AI returned an empty pathway.')
-        setPath(norm)
-        setSharedSummary(!!(resp?.cached || resp?.shared))
-        const id = d?.id || `topic_${(freeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
-        saveCache(id, targetLang, norm)
-      } catch (e: any) {
-        setGenError(e?.message || 'Could not generate your pathway.')
-      } finally {
-        setGenerating(false)
-        isGeneratingRef.current = false
+  const generateOutline = useCallback(async (d: Doc | null, targetLang: Lang, freeGoal?: string) => {
+    if (isGeneratingRef.current) return
+    isGeneratingRef.current = true; setGenerating(true); setGenError('')
+    try {
+      const resp: any = await api('/api/ai/generate-pathway', {
+        method: 'POST',
+        body: JSON.stringify({ documentId: d?.id, courseId: d?.id, language: targetLang, goal: freeGoal, topic: freeGoal }),
+      })
+      const raw = resp?.lesson ?? resp
+      const unitsRaw = Array.isArray(raw?.units) ? raw.units : []
+      if (unitsRaw.length === 0) throw new Error('The AI returned an empty outline.')
+      const norm: Pathway = {
+        topic: String(raw.topic || freeGoal || d?.ai_course_title || d?.file_name || 'Vibe Learning'),
+        title: String(raw.title || freeGoal || d?.ai_course_title || d?.file_name || 'Vibe Learning'),
+        estimatedMinutes: Number(raw.estimatedMinutes) || Math.max(8, unitsRaw.length * 3),
+        hash: String(resp?.hash || ''),
+        language: targetLang,
+        units: unitsRaw.map((u: any, i: number) => ({
+          id: String(u.id || `u${i + 1}`),
+          number: Number.isFinite(u.number) ? u.number : i + 1,
+          title: String(u.title || `Unit ${i + 1}`),
+          description: String(u.description || u.subtitle || ''),
+        })),
       }
-    },
-    [api]
-  )
+      setPath(norm)
+      setSharedOutline(!!resp?.cached)
+      const id = d?.id || `topic_${(freeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
+      saveCache(id, targetLang, norm)
+    } catch (e: any) {
+      setGenError(e?.message || 'Could not generate outline.')
+    } finally { setGenerating(false); isGeneratingRef.current = false }
+  }, [api])
 
-  const openDoc = useCallback(
-    async (d: Doc) => {
-      setActiveDocId(d.id)
-      setActiveGoal('')
-      setGoal('')
-      setUnitIdx(0)
-      setShowFinal(false)
-      setAnswers({})
-      setPath(null)
-      setGenError('')
-      setMessages([])
-      setPhase('pathway')
-      setOnlyMissing(false)
-      setSharedSummary(false)
-      const cached = loadCache(d.id, lang)
+  /* Rehydrate session once after docs load */
+  useEffect(() => {
+    if (hydratedRef.current) return
+    if (loadingDocs) return
+    hydratedRef.current = true
+
+    const s = loadSession()
+    if (!s) return
+    if (!s.activeDocId && !s.activeGoal) return
+
+    if (s.lang && s.lang !== lang) {
+      setLang(s.lang)
+      hydratedRef.current = false
+      return
+    }
+
+    if (s.activeDocId) {
+      const doc = docs.find(d => d.id === s.activeDocId)
+      if (!doc) return
+      const cached = loadCache(doc.id, lang)
       if (cached) {
+        setActiveDocId(doc.id)
+        setActiveGoal('')
+        setUnitIdx(Math.min(s.unitIdx, Math.max(0, cached.units.length - 1)))
         setPath(cached)
-        setSharedSummary(true)
+        setSharedOutline(true)
+        setPhase('pathway')
         return
       }
-      await generatePathway(d, lang)
-    },
-    [lang, generatePathway]
-  )
-
-  const openFreeTopic = useCallback(
-    async (topic: string) => {
-      const clean = topic.trim()
-      if (!clean) return
-      setActiveDocId(null)
-      setActiveGoal(clean)
-      setUnitIdx(0)
-      setShowFinal(false)
-      setAnswers({})
-      setPath(null)
-      setGenError('')
-      setMessages([])
+      setActiveDocId(doc.id)
+      setActiveGoal('')
       setPhase('pathway')
-      setOnlyMissing(false)
-      setSharedSummary(false)
-      const id = `topic_${clean.toLowerCase().replace(/\s+/g, '_')}`
+      void generateOutline(doc, lang)
+      return
+    }
+
+    if (s.activeGoal) {
+      const id = `topic_${s.activeGoal.toLowerCase().replace(/\s+/g, '_')}`
       const cached = loadCache(id, lang)
       if (cached) {
+        setActiveGoal(s.activeGoal)
+        setUnitIdx(Math.min(s.unitIdx, Math.max(0, cached.units.length - 1)))
         setPath(cached)
-        setSharedSummary(true)
+        setSharedOutline(true)
+        setPhase('pathway')
         return
       }
-      await generatePathway(null, lang, clean)
-    },
-    [lang, generatePathway]
-  )
-
-  const switchLang = useCallback(
-    async (next: Lang) => {
-      setLang(next)
-      if (phase !== 'pathway') return
-      if (activeDocId) {
-        const doc = docs.find((d) => d.id === activeDocId)
-        if (!doc) return
-        const cached = loadCache(doc.id, next)
-        if (cached) {
-          setPath(cached)
-          setSharedSummary(true)
-          return
-        }
-        await generatePathway(doc, next)
-        return
-      }
-      if (activeGoal) {
-        const id = `topic_${activeGoal.toLowerCase().replace(/\s+/g, '_')}`
-        const cached = loadCache(id, next)
-        if (cached) {
-          setPath(cached)
-          setSharedSummary(true)
-          return
-        }
-        await generatePathway(null, next, activeGoal)
-      }
-    },
-    [phase, activeDocId, activeGoal, docs, generatePathway]
-  )
-
-  const retryPathway = () => {
-    if (activeDocId) {
-      const d = docs.find((x) => x.id === activeDocId)
-      if (d) void generatePathway(d, lang)
-    } else if (activeGoal) {
-      void generatePathway(null, lang, activeGoal)
+      setActiveGoal(s.activeGoal)
+      setPhase('pathway')
+      void generateOutline(null, lang, s.activeGoal)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadingDocs, docs, lang])
+
+  const cacheId = activeDocId || `topic_${(activeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
+  useEffect(() => { setCovered(loadCovered(cacheId, lang)) }, [cacheId, lang])
+
+  const markCovered = useCallback((unitId: string) => {
+    setCovered((prev) => {
+      if (prev[unitId]) return prev
+      const next = { ...prev, [unitId]: true }
+      saveCovered(cacheId, lang, next)
+      return next
+    })
+  }, [cacheId, lang])
+
+  const openDoc = useCallback(async (d: Doc) => {
+    setActiveDocId(d.id); setActiveGoal(''); setGoal('')
+    setUnitIdx(0); setShowFinal(false); setAnswers({}); setPath(null); setGenError('')
+    setMessages([]); setPhase('pathway'); setOnlyMissing(false); setSharedOutline(false)
+    setUnitShared({})
+    const cached = loadCache(d.id, lang)
+    if (cached) { setPath(cached); setSharedOutline(true); return }
+    await generateOutline(d, lang)
+  }, [lang, generateOutline])
+
+  const openFreeTopic = useCallback(async (topic: string) => {
+    const clean = topic.trim(); if (!clean) return
+    setActiveDocId(null); setActiveGoal(clean)
+    setUnitIdx(0); setShowFinal(false); setAnswers({}); setPath(null); setGenError('')
+    setMessages([]); setPhase('pathway'); setOnlyMissing(false); setSharedOutline(false)
+    setUnitShared({})
+    const id = `topic_${clean.toLowerCase().replace(/\s+/g, '_')}`
+    const cached = loadCache(id, lang)
+    if (cached) { setPath(cached); setSharedOutline(true); return }
+    await generateOutline(null, lang, clean)
+  }, [lang, generateOutline])
+
+  const switchLang = useCallback(async (next: Lang) => {
+    setLang(next); if (phase !== 'pathway') return
+    if (activeDocId) {
+      const doc = docs.find(d => d.id === activeDocId); if (!doc) return
+      const cached = loadCache(doc.id, next); if (cached) { setPath(cached); setSharedOutline(true); return }
+      await generateOutline(doc, next); return
+    }
+    if (activeGoal) {
+      const id = `topic_${activeGoal.toLowerCase().replace(/\s+/g, '_')}`
+      const cached = loadCache(id, next); if (cached) { setPath(cached); setSharedOutline(true); return }
+      await generateOutline(null, next, activeGoal)
+    }
+  }, [phase, activeDocId, activeGoal, docs, generateOutline])
+
+  const retryOutline = () => {
+    if (activeDocId) { const d = docs.find(x => x.id === activeDocId); if (d) void generateOutline(d, lang) }
+    else if (activeGoal) void generateOutline(null, lang, activeGoal)
   }
   const backToSpace = () => {
-    setPhase('idle')
-    setPath(null)
-    setActiveDocId(null)
-    setActiveGoal('')
-    setGenError('')
-    setMessages([])
-    setSharedSummary(false)
+    setPhase('idle'); setPath(null); setActiveDocId(null); setActiveGoal('')
+    setGenError(''); setMessages([]); setSharedOutline(false); setUnitShared({})
+    clearSession()
   }
 
   const units = path?.units || []
   const unit = units[unitIdx] || null
-  const activeDoc = docs.find((d) => d.id === activeDocId)
+  const activeDoc = docs.find(d => d.id === activeDocId)
 
   const visibleUnits = useMemo(() => {
     const all = units.map((u, i) => ({ u, i }))
     if (!onlyMissing) return all
-    return all.filter((x) => !covered[x.u.id])
+    return all.filter(x => !covered[x.u.id])
   }, [units, covered, onlyMissing])
 
-  const coveredCount = useMemo(() => units.filter((u) => covered[u.id]).length, [units, covered])
+  const coveredCount = useMemo(() => units.filter(u => covered[u.id]).length, [units, covered])
   const pct = units.length ? Math.round((coveredCount / units.length) * 100) : 0
   const missingCount = units.length - coveredCount
 
-  const setAnswer = (key: string, value: number) => setAnswers((p) => ({ ...p, [key]: value }))
+  const setAnswer = (key: string, value: number) => setAnswers(p => ({ ...p, [key]: value }))
+
+  const updateUnit = (idx: number, patch: Partial<Unit>) => {
+    setPath(prev => {
+      if (!prev) return prev
+      const next = { ...prev, units: prev.units.map((u, i) => i === idx ? { ...u, ...patch } : u) }
+      const id = activeDocId || `topic_${(activeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
+      saveCache(id, lang, next)
+      return next
+    })
+  }
 
   const goToUnit = (idx: number) => {
     if (idx < 0 || idx >= units.length) return
-    setShowFinal(false)
-    setUnitIdx(idx)
-    const u = units[idx]
-    if (u) markCovered(u.id)
+    setShowFinal(false); setUnitIdx(idx)
     window.scrollTo({ top: 0, behavior: 'smooth' })
+    const u = units[idx]
+    if (u && u.summary) markCovered(u.id)
   }
-  const goPrev = () => {
-    if (showFinal) {
-      setShowFinal(false)
-      return
-    }
-    goToUnit(unitIdx - 1)
-  }
+
+  const goPrev = () => { if (showFinal) { setShowFinal(false); return } goToUnit(unitIdx - 1) }
   const goNext = () => {
-    if (unit) markCovered(unit.id)
-    if (unitIdx + 1 >= units.length) {
-      setShowFinal(true)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      return
-    }
+    if (unit && unit.summary) markCovered(unit.id)
+    if (unitIdx + 1 >= units.length) { setShowFinal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); return }
     goToUnit(unitIdx + 1)
   }
 
-  const applyUnitPatch = (patch: any) => {
-    if (!path || !unit) return
-    const updated = { ...path, units: path.units.map((u, i) => (i === unitIdx ? { ...u, ...patch } : u)) }
-    setPath(updated)
-    saveCache(cacheId, lang, updated)
+  const generateUnit = async (idx: number) => {
+    if (!path) return
+    const u = units[idx]; if (!u || u.summary) return
+    setGeneratingUnitId(u.id)
+    try {
+      const resp: any = await api('/api/ai/generate-unit', {
+        method: 'POST',
+        body: JSON.stringify({
+          documentId: activeDocId || undefined, language: lang, goal: activeGoal || undefined,
+          hash: path.hash, unitId: u.id, unitTitle: u.title, unitDescription: u.description || '', courseTitle: path.title,
+        }),
+      })
+      const full = resp?.unit || {}
+      updateUnit(idx, {
+        summary: full.summary, keyPoints: full.keyPoints, definitions: full.definitions, examples: full.examples,
+        formula: full.formula, tools: full.tools, diagram: full.diagram, microDrill: full.microDrill,
+        quiz: full.quiz, deep: full.deep, extras: full.extras,
+      })
+      setUnitShared(prev => ({ ...prev, [u.id]: !!resp?.cached }))
+      markCovered(u.id)
+    } catch (e: any) {
+      setGenError(e?.message || 'Could not generate this unit.')
+    } finally { setGeneratingUnitId(null) }
+  }
+
+  const generateExam = async () => {
+    if (!path) return
+    const readyCount = units.filter(u => u.summary).length
+    if (readyCount < 3) { setGenError(t.needMoreUnits); return }
+    setGeneratingExam(true); setGenError('')
+    try {
+      const resp: any = await api('/api/ai/generate-exam', {
+        method: 'POST',
+        body: JSON.stringify({
+          documentId: activeDocId || undefined, language: lang, goal: activeGoal || undefined,
+          hash: path.hash, courseTitle: path.title,
+          unitTitles: units.map(u => u.title), unitSummaries: units.map(u => u.summary || ''),
+        }),
+      })
+      const exam = resp?.exam || { mcqs: [], typed: [] }
+      setPath(prev => {
+        if (!prev) return prev
+        const next = { ...prev, finalExam: exam }
+        const id = activeDocId || `topic_${(activeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
+        saveCache(id, lang, next)
+        return next
+      })
+    } catch (e: any) {
+      setGenError(e?.message || 'Could not generate final exam.')
+    } finally { setGeneratingExam(false) }
+  }
+
+  const addToUnit = async (kind: string, unitAtIdx = unitIdx) => {
+    if (!path) return
+    const u = units[unitAtIdx]; if (!u) return
+    const busyKey = `${u.id}::${kind}`
+    setExtrasBusy(prev => ({ ...prev, [busyKey]: true }))
+    try {
+      const resp: any = await api('/api/ai/add-to-unit', {
+        method: 'POST',
+        body: JSON.stringify({
+          documentId: activeDocId || undefined, language: lang, goal: activeGoal || undefined,
+          hash: path.hash, unitId: u.id, unitTitle: u.title, unitSummary: u.summary || '', kind,
+        }),
+      })
+      const result = resp?.result || {}
+      const extras = { ...(u.extras || {}) }
+      if (kind === 'diagram' && result.diagram) extras.extraDiagrams = [...(extras.extraDiagrams || []), result.diagram]
+      else if (kind === 'test' && Array.isArray(result.mcqs)) extras.extraQuizzes = [...(extras.extraQuizzes || []), ...result.mcqs]
+      else if (kind === 'example' && result.example) extras.extraExamples = [...(extras.extraExamples || []), result.example]
+      else if (kind === 'hint' && result.hint) extras.hints = [...(extras.hints || []), result.hint]
+      else if (kind === 'explain-simple' && result.explainSimple) extras.explainSimple = result.explainSimple
+      else if (kind === 'analogy' && result.analogy) extras.analogies = { ...(extras.analogies || {}), main: result.analogy }
+      else if (kind === 'deep' && result.deep) extras.extraDeep = [...(extras.extraDeep || []), result.deep]
+      updateUnit(unitAtIdx, { extras })
+    } catch (e: any) {
+      setGenError(e?.message || 'Could not add this.')
+    } finally {
+      setExtrasBusy(prev => { const p = { ...prev }; delete p[busyKey]; return p })
+    }
+  }
+
+  const handleAddUnit = async () => {
+    const p = addUnitPrompt.trim(); if (!p || !path) return
+    setAddingUnit(true)
+    try {
+      const resp: any = await api('/api/ai/add-unit', {
+        method: 'POST',
+        body: JSON.stringify({
+          documentId: activeDocId || undefined, language: lang, hash: path.hash, prompt: p,
+          existingTitles: units.map(u => u.title), courseTitle: path.title, goal: activeGoal || undefined,
+        }),
+      })
+      const nu = resp?.unit
+      if (nu?.title) {
+        const newUnit: Unit = { id: `u${units.length + 1}`, number: units.length + 1, title: nu.title, description: nu.description || '' }
+        setPath(prev => {
+          if (!prev) return prev
+          const next = { ...prev, units: [...prev.units, newUnit] }
+          const id = activeDocId || `topic_${(activeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
+          saveCache(id, lang, next)
+          return next
+        })
+        setAddUnitPrompt(''); setShowAddUnit(false); setUnitIdx(units.length)
+      }
+    } catch (e: any) {
+      setGenError(e?.message || 'Could not add unit.')
+    } finally { setAddingUnit(false) }
   }
 
   const sendChat = async () => {
-    const q = chatInput.trim()
-    if (!q || chatBusy) return
-    if (chatMode === 'class') {
-      const sw = detectSwitch(q)
-      if (sw && sw !== q) {
-        setChatInput('')
-        setChatOpen(false)
-        await openFreeTopic(sw)
-        return
-      }
-    }
-    setChatInput('')
-    setMessages((m) => [...m, { role: 'user', text: q }])
-    setChatBusy(true)
+    const q = chatInput.trim(); if (!q || chatBusy) return
+    setChatInput(''); setMessages(m => [...m, { role: 'user', text: q }]); setChatBusy(true)
     try {
       if (chatMode === 'general') {
-        const res: any = await api('/api/ai/chat-general', {
-          method: 'POST',
-          body: JSON.stringify({ message: q, lang }),
-        })
-        setMessages((m) => [...m, { role: 'ai', text: res?.reply || '…' }])
-        return
+        const res: any = await api('/api/ai/chat-general', { method: 'POST', body: JSON.stringify({ message: q, lang }) })
+        setMessages(m => [...m, { role: 'ai', text: res?.reply || '…' }]); return
       }
       const res: any = await api('/api/ai/chat', {
         method: 'POST',
         body: JSON.stringify({
-          message: q,
-          documentId: activeDocId || undefined,
-          sessionContext: {
-            courseTitle: path?.title || activeGoal || activeDoc?.ai_course_title || '',
-            unitIndex: unitIdx,
-            unit: unit || {},
-            lang,
-          },
+          message: q, documentId: activeDocId || undefined,
+          sessionContext: { scope: 'class', courseTitle: path?.title || activeGoal || activeDoc?.ai_course_title || '', unitIndex: unitIdx, unit: unit || {}, lang },
         }),
       })
-      if (res?.action === 'switch_topic' && res.topic) {
-        setChatOpen(false)
-        await openFreeTopic(res.topic)
-        return
-      }
-      if (res?.action === 'edit_chapter' && res.patch) {
-        applyUnitPatch(res.patch)
-        setMessages((m) => [...m, { role: 'ai', text: res.reply || 'Unit updated.' }])
-        return
-      }
-      if (res?.action === 'diagram') {
-        setMessages((m) => [...m, { role: 'ai', text: res.reply || 'Diagram', diagram: res.diagram }])
-        return
-      }
-      if (res?.action === 'test') {
-        setMessages((m) => [...m, { role: 'ai', text: res.reply || 'Test', test: res.mcqs }])
-        return
-      }
-      const reply = res?.reply || 'Jonathan could not answer right now.'
-      const sw = detectSwitch(reply)
-      if (sw && sw !== reply) {
-        setChatOpen(false)
-        await openFreeTopic(sw)
-        return
-      }
-      setMessages((m) => [...m, { role: 'ai', text: reply }])
+      setMessages(m => [...m, { role: 'ai', text: res?.reply || '…' }])
     } catch (e: any) {
-      setMessages((m) => [...m, { role: 'ai', text: e?.message || 'Chat failed.' }])
-    } finally {
-      setChatBusy(false)
-    }
+      setMessages(m => [...m, { role: 'ai', text: e?.message || 'Chat failed.' }])
+    } finally { setChatBusy(false) }
   }
-
-  useEffect(() => {
-    if (pace !== 'deep' || !unit || !path) return
-    const key = `${activeDocId || activeGoal || 'free'}::${unitIdx}::${lang}`
-    if (expandedRef.current[key]) return
-    if (unit.deep && unit.deep.length > 400) {
-      expandedRef.current[key] = true
-      return
-    }
-    expandedRef.current[key] = true
-    setExpanding(true)
-    ;(async () => {
-      try {
-        const res: any = await api('/api/ai/expand-deep', {
-          method: 'POST',
-          body: JSON.stringify({
-            documentId: activeDocId || undefined,
-            courseTitle: path.title,
-            unitIndex: unitIdx,
-            unit,
-            lang,
-          }),
-        })
-        const patch: any = {}
-        if (res.deep) patch.deep = res.deep
-        if (Array.isArray(res.examples) && res.examples.length) {
-          patch.examples = [...(unit.examples || []), ...res.examples]
-        }
-        if (res.formula && !unit.formula) patch.formula = res.formula
-        if (Array.isArray(res.quiz) && res.quiz.length) patch.quiz = res.quiz
-        applyUnitPatch(patch)
-      } catch {
-        /* ignore */
-      } finally {
-        setExpanding(false)
-      }
-    })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pace, unitIdx, lang, activeDocId, activeGoal])
 
   const t = UI[lang]
 
-  if (loadingDocs) {
-    return (
-      <div style={{ minHeight: '100vh', width: '100%', display: 'grid', placeItems: 'center', color: '#1fd37a', background: '#0b1220' }}>
-        <LoaderCircle className="spin" size={32} />
-      </div>
-    )
-  }
+  if (loadingDocs) return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: C.bg, color: C.green }}><LoaderCircle className="spin" size={32} /></div>
 
-  if (error) {
-    return (
-      <div style={{ minHeight: '100vh', width: '100%', display: 'grid', placeItems: 'center', padding: 24, background: '#0b1220', color: '#e6edf7' }}>
-        <div style={{ textAlign: 'center', maxWidth: 460 }}>
-          <AlertCircle size={40} color="#ef4444" style={{ marginBottom: 12 }} />
-          <h2 style={{ marginTop: 0, marginBottom: 8 }}>Could not load Vibe Learning</h2>
-          <p style={{ color: '#94a3b8', marginBottom: 20 }}>{error}</p>
-          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <button className="btn ghost" onClick={() => void loadDocs()}>
-              <RotateCcw size={14} /> Retry
-            </button>
-            <button className="btn" onClick={() => navigate('/documents')}>
-              Open Documents
-            </button>
-          </div>
+  if (error) return (
+    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: C.bg, color: C.text }}>
+      <div style={{ textAlign: 'center', maxWidth: 460 }}>
+        <AlertCircle size={40} color={C.red} style={{ marginBottom: 12 }} />
+        <h2 style={{ margin: '0 0 8px' }}>Could not load Vibe Learning</h2>
+        <p style={{ color: C.muted, marginBottom: 20 }}>{error}</p>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+          <button onClick={() => void loadDocs()} style={{ padding: '10px 16px', borderRadius: 10, background: 'transparent', color: C.text, border: `1px solid ${C.line}`, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}><RotateCcw size={14} /> Retry</button>
+          <button onClick={() => navigate('/documents')} style={{ padding: '10px 16px', borderRadius: 10, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer' }}>Open Documents</button>
         </div>
       </div>
-    )
-  }
+    </div>
+  )
 
-  if (phase === 'idle') {
-    return (
-      <div style={{ minHeight: '100vh', width: '100%', background: '#0b1220', color: '#e6edf7', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div style={{ width: '100%', maxWidth: 760, marginTop: '-6vh' }}>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 4, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <Globe size={14} color="#94a3b8" />
-                {(['EN', 'RW', 'FR'] as Lang[]).map((l) => (
-                  <button
-                    key={l}
-                    onClick={() => setLang(l)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: 6,
-                      border: 'none',
-                      cursor: 'pointer',
-                      fontSize: 11,
-                      fontWeight: 800,
-                      background: lang === l ? '#1fd37a' : 'transparent',
-                      color: lang === l ? '#0b1220' : '#94a3b8',
-                    }}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
+  if (phase === 'idle') return (
+    <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <div style={{ width: '100%', maxWidth: 760, marginTop: '-6vh' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 4, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+              <Globe size={14} color={C.muted} />
+              {(['EN', 'RW', 'FR'] as Lang[]).map(l => (
+                <button key={l} onClick={() => setLang(l)} style={{ padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 800, background: lang === l ? C.green : 'transparent', color: lang === l ? '#0b1220' : C.muted }}>{l}</button>
+              ))}
             </div>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase', color: '#1fd37a', fontWeight: 800, marginBottom: 14 }}>
-              <Sparkles size={14} /> {t.spaceKicker}
-            </div>
-            <h1 style={{ fontSize: 'clamp(24px, 3.2vw, 34px)', fontWeight: 800, letterSpacing: '-0.6px', margin: '0 0 8px', lineHeight: 1.2 }}>
-              {t.greeting}
-            </h1>
-            <p style={{ color: '#94a3b8', fontSize: 14, margin: '0 0 26px' }}>{t.subGreeting}</p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const q = goal.trim()
-                if (!q) return
-                if (matches.length) void openDoc(matches[0])
-                else void openFreeTopic(q)
-              }}
-              style={{
-                display: 'flex',
-                gap: 10,
-                alignItems: 'center',
-                padding: '10px 10px 10px 18px',
-                borderRadius: 16,
-                background: '#111a2e',
-                border: '1px solid rgba(255,255,255,0.08)',
-                marginBottom: 16,
-              }}
-            >
-              <input
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                placeholder={t.placeholder}
-                autoFocus
-                style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', color: '#e6edf7', fontSize: 15, padding: '6px 0' }}
-              />
-              <button
-                type="submit"
-                disabled={!goal.trim()}
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 12,
-                  background: goal.trim() ? '#1fd37a' : 'rgba(31,211,122,0.3)',
-                  color: '#0b1220',
-                  border: 'none',
-                  display: 'grid',
-                  placeItems: 'center',
-                  cursor: goal.trim() ? 'pointer' : 'not-allowed',
-                }}
-              >
-                <Send size={16} />
-              </button>
-            </form>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 26 }}>
-              {chips.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setGoal(c)}
-                  style={{
-                    padding: '9px 14px',
-                    borderRadius: 999,
-                    fontSize: 13,
-                    fontWeight: 700,
-                    background: 'rgba(255,255,255,0.04)',
-                    color: '#cbd5e1',
-                    border: '1px solid rgba(255,255,255,0.08)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {c}
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase', color: C.green, fontWeight: 800, marginBottom: 14 }}>
+            <Sparkles size={14} /> Vibe Learning
+          </div>
+          <h1 style={{ fontSize: 'clamp(24px, 3.2vw, 34px)', fontWeight: 800, letterSpacing: '-0.6px', margin: '0 0 8px', lineHeight: 1.2 }}>{t.greeting}</h1>
+          <p style={{ color: C.muted, fontSize: 14, margin: '0 0 26px' }}>{t.subGreeting}</p>
+          <form onSubmit={e => { e.preventDefault(); const q = goal.trim(); if (!q) return; if (matches.length) void openDoc(matches[0]); else void openFreeTopic(q) }}
+            style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 10px 10px 18px', borderRadius: 16, background: C.card, border: `1px solid ${C.line}`, marginBottom: 16 }}>
+            <input value={goal} onChange={e => setGoal(e.target.value)} placeholder={t.placeholder} autoFocus
+              style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', color: C.text, fontSize: 15, padding: '6px 0' }} />
+            <button type="submit" disabled={!goal.trim()} style={{ width: 42, height: 42, borderRadius: 12, background: goal.trim() ? C.green : 'rgba(74,222,128,0.3)', color: '#0b1220', border: 'none', display: 'grid', placeItems: 'center', cursor: goal.trim() ? 'pointer' : 'not-allowed' }}>
+              <Send size={16} />
+            </button>
+          </form>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 26 }}>
+            {chips.map(c => <button key={c} onClick={() => setGoal(c)} style={{ padding: '9px 14px', borderRadius: 999, fontSize: 13, fontWeight: 700, background: 'rgba(255,255,255,0.04)', color: '#cbd5e1', border: `1px solid ${C.line}`, cursor: 'pointer' }}>{c}</button>)}
+          </div>
+          {goal.trim() && matches.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 26 }}>
+              {matches.slice(0, 4).map(m => (
+                <button key={m.id} onClick={() => void openDoc(m)} style={{ textAlign: 'left', padding: '16px 18px', borderRadius: 16, background: C.greenSoft, border: `1px solid rgba(74,222,128,0.35)`, color: C.text, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, cursor: 'pointer' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.ai_course_title || m.file_name}</div>
+                    <div style={{ fontSize: 12, color: C.muted }}>{m.ai_subject || 'General'}{m.ai_summary ? ' · ' + m.ai_summary.slice(0, 80) : ''}</div>
+                  </div>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: C.green, fontSize: 13, fontWeight: 800 }}>{t.startCourse} <ArrowRight size={15} /></span>
                 </button>
               ))}
             </div>
-            {goal.trim() && matches.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 26 }}>
-                {matches.slice(0, 4).map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => void openDoc(m)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '16px 18px',
-                      borderRadius: 16,
-                      background: 'rgba(31,211,122,0.06)',
-                      border: '1px solid rgba(31,211,122,0.35)',
-                      color: '#e6edf7',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 14,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {m.ai_course_title || m.file_name}
-                      </div>
-                      <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                        {m.ai_subject || 'General'}
-                        {m.ai_summary ? ' · ' + m.ai_summary.slice(0, 80) : ''}
-                      </div>
-                    </div>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1fd37a', fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap' }}>
-                      {t.startVibe} <ArrowRight size={15} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {goal.trim() && matches.length === 0 && (
-              <div style={{ marginBottom: 26 }}>
-                <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 12 }}>{t.notFound}</div>
-                <button
-                  onClick={() => void openFreeTopic(goal)}
-                  style={{
-                    padding: '12px 18px',
-                    borderRadius: 12,
-                    background: '#1fd37a',
-                    color: '#0b1220',
-                    border: 'none',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  {t.generateFree}: "{goal.trim()}" <ArrowRight size={15} />
-                </button>
-              </div>
-            )}
-            {docs.length === 0 && (
-              <div style={{ padding: 18, borderRadius: 14, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', fontSize: 13, color: '#94a3b8' }}>
-                {t.noDocs}{' '}
-                <button onClick={() => navigate('/documents')} style={{ background: 'none', border: 'none', color: '#1fd37a', fontWeight: 700, cursor: 'pointer' }}>
-                  {t.uploadFirst}
-                </button>
-              </div>
-            )}
-          </div>
+          )}
+          {goal.trim() && matches.length === 0 && (
+            <div style={{ marginBottom: 26 }}>
+              <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>{t.notFound}</div>
+              <button onClick={() => void openFreeTopic(goal)} style={{ padding: '12px 18px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {t.generateFree}: "{goal.trim()}" <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+          {docs.length === 0 && (
+            <div style={{ padding: 18, borderRadius: 14, background: 'rgba(255,255,255,0.03)', border: `1px solid ${C.line}`, fontSize: 13, color: C.muted }}>
+              {t.noDocs} <button onClick={() => navigate('/documents')} style={{ background: 'none', border: 'none', color: C.green, fontWeight: 700, cursor: 'pointer' }}>{t.uploadFirst}</button>
+            </div>
+          )}
         </div>
       </div>
-    )
-  }
+    </div>
+  )
 
   const title = path?.title || activeDoc?.ai_course_title || activeDoc?.file_name || activeGoal || 'Vibe Learning'
   const topicLabel = activeDoc?.ai_subject || activeGoal || path?.topic || 'General'
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 820
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900
 
-  if (!path && generating) {
-    return (
-      <div style={{ minHeight: '100vh', width: '100%', background: '#0b1220', color: '#e6edf7', display: 'flex', flexDirection: 'column' }}>
-        <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: '1px solid rgba(255,255,255,0.06)', gap: 12 }}>
-          <button
-            onClick={backToSpace}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 12px',
-              borderRadius: 10,
-              background: 'rgba(255,255,255,0.04)',
-              color: '#cbd5e1',
-              border: '1px solid rgba(255,255,255,0.08)',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            <ArrowLeft size={16} /> {t.back}
-          </button>
-          <div style={{ fontSize: 13, fontWeight: 800 }}>{t.building}</div>
-        </header>
-        <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 20 }}>
-          <div style={{ textAlign: 'center', maxWidth: 460 }}>
-            <LoaderCircle size={48} className="spin" color="#1fd37a" />
-            <div style={{ fontSize: 14, color: '#94a3b8', marginTop: 16, lineHeight: 1.5 }}>
-              {t.analysing} "{title}"<br />
-              {t.designing}
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (!path && genError) {
-    return (
-      <div style={{ minHeight: '100vh', width: '100%', background: '#0b1220', color: '#e6edf7', display: 'grid', placeItems: 'center', padding: 24 }}>
+  if (!path && generating) return (
+    <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'flex', flexDirection: 'column' }}>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: `1px solid ${C.line}` }}>
+        <button onClick={backToSpace} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', color: '#cbd5e1', border: `1px solid ${C.line}`, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}><ArrowLeft size={16} /> {t.back}</button>
+        <div style={{ fontSize: 13, fontWeight: 800 }}>{t.buildingOutline}</div>
+      </header>
+      <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 20 }}>
         <div style={{ textAlign: 'center', maxWidth: 460 }}>
-          <AlertCircle size={40} color="#ef4444" style={{ marginBottom: 12 }} />
-          <h2 style={{ marginTop: 0, marginBottom: 8 }}>{t.failed}</h2>
-          <p style={{ color: '#94a3b8', marginBottom: 20 }}>{genError}</p>
-          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <button className="btn ghost" onClick={backToSpace}>
-              <ArrowLeft size={14} /> {t.back}
-            </button>
-            <button className="btn" onClick={retryPathway}>
-              <RotateCcw size={14} /> {t.tryAgain}
-            </button>
-          </div>
+          <LoaderCircle size={48} className="spin" color={C.green} />
+          <div style={{ fontSize: 14, color: C.muted, marginTop: 16, lineHeight: 1.5 }}>{t.analysing} "{title}"<br />{t.designing}</div>
         </div>
       </div>
-    )
-  }
+    </div>
+  )
+
+  if (!path && genError) return (
+    <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'grid', placeItems: 'center', padding: 24 }}>
+      <div style={{ textAlign: 'center', maxWidth: 460 }}>
+        <AlertCircle size={40} color={C.red} style={{ marginBottom: 12 }} />
+        <h2 style={{ margin: '0 0 8px' }}>{t.outlineFailed}</h2>
+        <p style={{ color: C.muted, marginBottom: 20 }}>{genError}</p>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+          <button onClick={backToSpace} style={{ padding: '10px 16px', borderRadius: 10, background: 'transparent', color: C.text, border: `1px solid ${C.line}`, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}><ArrowLeft size={14} /> {t.back}</button>
+          <button onClick={retryOutline} style={{ padding: '10px 16px', borderRadius: 10, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}><RotateCcw size={14} /> {t.tryAgain}</button>
+        </div>
+      </div>
+    </div>
+  )
 
   const renderQuiz = (q: QuizQ, key: string, idx: number) => {
     const chosen = answers[key]
     const isRight = chosen === q.correctIndex
     const isWrong = chosen !== undefined && !isRight
     return (
-      <div key={key} style={{ marginTop: 12 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>
-          {idx + 1}. {q.question}
-        </div>
+      <div key={key} style={{ marginTop: 10 }}>
+        <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>{idx + 1}. {q.question}</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {q.options.map((opt, i) => {
             const chosenThis = chosen === i
@@ -1106,36 +798,8 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
             const showCorrect = chosen !== undefined && correct && (chosenThis || isWrong)
             const showWrong = chosenThis && !correct
             return (
-              <button
-                key={i}
-                onClick={() => setAnswer(key, i)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '12px 14px',
-                  borderRadius: 10,
-                  background: showCorrect ? 'rgba(31,211,122,0.12)' : showWrong ? 'rgba(239,68,68,0.10)' : 'rgba(255,255,255,0.03)',
-                  border: showCorrect ? '1px solid #1fd37a' : showWrong ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.08)',
-                  color: '#e6edf7',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  fontSize: 13.5,
-                }}
-              >
-                <span
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 7,
-                    display: 'grid',
-                    placeItems: 'center',
-                    background: showCorrect ? '#1fd37a' : showWrong ? '#ef4444' : 'rgba(255,255,255,0.08)',
-                    color: showCorrect || showWrong ? '#0b1220' : '#94a3b8',
-                    fontWeight: 800,
-                    fontSize: 11,
-                  }}
-                >
+              <button key={i} onClick={() => setAnswer(key, i)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 13px', borderRadius: 10, background: showCorrect ? C.greenSoft : showWrong ? C.redSoft : 'rgba(255,255,255,0.03)', border: showCorrect ? `1px solid ${C.green}` : showWrong ? `1px solid ${C.red}` : `1px solid ${C.line}`, color: C.text, textAlign: 'left', cursor: 'pointer', fontSize: 13.5 }}>
+                <span style={{ width: 24, height: 24, borderRadius: 7, display: 'grid', placeItems: 'center', background: showCorrect ? C.green : showWrong ? C.red : 'rgba(255,255,255,0.08)', color: showCorrect || showWrong ? '#0b1220' : C.muted, fontWeight: 800, fontSize: 11 }}>
                   {showCorrect ? <Check size={13} /> : String.fromCharCode(65 + i)}
                 </span>
                 <span>{opt}</span>
@@ -1144,22 +808,9 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
           })}
         </div>
         {chosen !== undefined && (
-          <div
-            style={{
-              marginTop: 10,
-              padding: '10px 12px',
-              borderRadius: 10,
-              background: isRight ? 'rgba(31,211,122,0.08)' : 'rgba(239,68,68,0.08)',
-              border: isRight ? '1px solid rgba(31,211,122,0.3)' : '1px solid rgba(239,68,68,0.3)',
-              color: '#cbd5e1',
-              fontSize: 12.5,
-            }}
-          >
-            <div style={{ color: isRight ? '#1fd37a' : '#fca5a5', fontWeight: 800, marginBottom: 4 }}>
-              {isRight ? '✓ ' + t.correct : '✗ ' + t.wrongHelp}
-            </div>
+          <div style={{ marginTop: 8, padding: '10px 12px', borderRadius: 10, background: isRight ? C.greenSoft : C.redSoft, border: isRight ? `1px solid rgba(74,222,128,0.3)` : `1px solid rgba(248,113,113,0.3)`, color: '#cbd5e1', fontSize: 12.5 }}>
+            <div style={{ color: isRight ? C.green : C.red, fontWeight: 800, marginBottom: 4 }}>{isRight ? '✓ ' + t.correct : '✗ ' + t.wrongHelp}</div>
             <div>{q.feedback}</div>
-            {!isRight && <div style={{ marginTop: 4, fontSize: 11.5, color: '#94a3b8' }}>{t.freeToGo}</div>}
           </div>
         )}
       </div>
@@ -1168,985 +819,461 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
 
   const renderFinalExam = () => {
     const fe = path?.finalExam
-    if (!fe) return null
+    if (!fe || (!fe.mcqs?.length && !fe.typed?.length)) {
+      return (
+        <div style={{ borderRadius: 20, background: C.card, border: `1px solid ${C.line}`, padding: 24, textAlign: 'center' }}>
+          <ClipboardCheck size={32} color={C.amber} style={{ marginBottom: 12 }} />
+          <h2 style={{ margin: '0 0 6px' }}>{t.finalExam}</h2>
+          <p style={{ color: C.muted, marginBottom: 18, fontSize: 13.5 }}>Build a final exam covering all units in this course. Shared with your class.</p>
+          {genError && <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 10, background: C.amberSoft, border: `1px solid ${C.amber}44`, color: C.amber, fontSize: 12.5, fontWeight: 700 }}>{genError}</div>}
+          <button onClick={generateExam} disabled={generatingExam} style={{ padding: '12px 20px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: generatingExam ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            {generatingExam ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+            {generatingExam ? t.buildingExam : t.generateFinalExam}
+          </button>
+        </div>
+      )
+    }
     const totalMcq = fe.mcqs.length
     const correctCount = fe.mcqs.reduce((sum, q, i) => sum + (answers[`final-${i}`] === q.correctIndex ? 1 : 0), 0)
     return (
-      <div style={{ borderRadius: 20, background: '#111a2e', border: '1px solid rgba(255,255,255,0.08)', padding: isMobile ? 18 : 26 }}>
+      <div style={{ borderRadius: 20, background: C.card, border: `1px solid ${C.line}`, padding: isMobile ? 18 : 26 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <ClipboardCheck size={18} color="#1fd37a" />
-          <span style={{ fontSize: 11, color: '#94a3b8', letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 800 }}>{t.finalExam}</span>
+          <ClipboardCheck size={18} color={C.amber} />
+          <span style={{ fontSize: 11, color: C.muted, letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 800 }}>{t.finalExam}</span>
         </div>
         <h1 style={{ fontSize: isMobile ? 21 : 26, fontWeight: 800, margin: '0 0 6px' }}>{fe.title || t.finalExam}</h1>
-        {fe.description && <p style={{ fontSize: 13.5, color: '#94a3b8', margin: '0 0 18px' }}>{fe.description}</p>}
-
+        {fe.description && <p style={{ fontSize: 13.5, color: C.muted, margin: '0 0 18px' }}>{fe.description}</p>}
         {fe.mcqs.length > 0 && <div style={{ marginBottom: 18 }}>{fe.mcqs.map((q, i) => renderQuiz(q, `final-${i}`, i))}</div>}
-
         {fe.typed.length > 0 && (
           <div style={{ marginBottom: 18 }}>
-            <div style={{ fontSize: 11, color: '#94a3b8', letterSpacing: 1.2, textTransform: 'uppercase', fontWeight: 800, marginBottom: 8 }}>
-              {t.typedQuestions}
-            </div>
+            <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase', fontWeight: 800, marginBottom: 8 }}>{t.typedQuestions}</div>
             {fe.typed.map((q, i) => (
-              <div
-                key={i}
-                style={{
-                  marginBottom: 12,
-                  padding: 12,
-                  borderRadius: 10,
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                }}
-              >
-                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 6 }}>
-                  {i + 1}. {q.question}
-                </div>
+              <div key={i} style={{ marginBottom: 12, padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: `1px solid ${C.line}` }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 6 }}>{i + 1}. {q.question}</div>
                 <details>
-                  <summary style={{ fontSize: 12, color: '#1fd37a', cursor: 'pointer', fontWeight: 700 }}>{t.showAnswer}</summary>
+                  <summary style={{ fontSize: 12, color: C.green, cursor: 'pointer', fontWeight: 700 }}>{t.showAnswer}</summary>
                   <div style={{ marginTop: 8, fontSize: 13, color: '#cbd5e1', lineHeight: 1.55 }}>{q.answer}</div>
                 </details>
               </div>
             ))}
           </div>
         )}
-
         {totalMcq > 0 && (
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: 12,
-              background: 'rgba(31,211,122,0.08)',
-              border: '1px solid rgba(31,211,122,0.3)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 10,
-              marginBottom: 16,
-            }}
-          >
-            <div style={{ fontSize: 13, fontWeight: 800, color: '#1fd37a' }}>
-              {t.finalScore}: {correctCount}/{totalMcq} ({Math.round((correctCount / totalMcq) * 100)}%)
+          <div style={{ padding: '12px 14px', borderRadius: 12, background: C.amberSoft, border: `1px solid rgba(251,191,36,0.3)`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: C.amber }}>{t.finalScore}: {correctCount}/{totalMcq} ({Math.round((correctCount / totalMcq) * 100)}%)</div>
+            <div style={{ fontSize: 11.5, color: C.muted }}>{t.covered} {coveredCount}/{units.length}</div>
+          </div>
+        )}
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', paddingTop: 18, borderTop: `1px solid ${C.line}` }}>
+          <button onClick={goPrev} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', color: C.text, border: `1px solid ${C.line}`, cursor: 'pointer', fontSize: 13, fontWeight: 700 }}><ArrowLeft size={15} /> {t.prevUnit}</button>
+          <button onClick={backToSpace} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 22px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', cursor: 'pointer', fontSize: 13.5, fontWeight: 800 }}>{t.submitExam} <ArrowRight size={15} /></button>
+        </div>
+      </div>
+    )
+  }
+
+  const renderUnit = (u: Unit) => {
+    const idx = unitIdx
+    const uAny = u as any
+    const ex: Extras = uAny.extras || {}
+    const chipDone = (kind: string): boolean => {
+      if (kind === 'explain-simple') return !!ex.explainSimple
+      if (kind === 'hint') return (ex.hints || []).length > 0
+      if (kind === 'example') return (ex.extraExamples || []).length > 0
+      if (kind === 'test') return (ex.extraQuizzes || []).length > 0
+      if (kind === 'diagram') return (ex.extraDiagrams || []).length > 0
+      if (kind === 'deep') return (ex.extraDeep || []).length > 0
+      if (kind === 'analogy') return !!(ex.analogies || {}).main
+      return false
+    }
+    const busyFor = (kind: string) => !!extrasBusy[`${u.id}::${kind}`]
+
+    if (!uAny.summary) {
+      const busy = generatingUnitId === u.id
+      return (
+        <div style={{ borderRadius: 20, background: C.card, border: `1px solid ${C.line}`, padding: isMobile ? 20 : 28 }}>
+          <div style={{ fontSize: 11, color: C.muted, letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 800, marginBottom: 8 }}>{t.unitLabel} {u.number} {t.of} {units.length}</div>
+          <h1 style={{ fontSize: isMobile ? 22 : 28, fontWeight: 800, margin: '0 0 8px' }}>{u.number}. {u.title}</h1>
+          {u.description && <p style={{ fontSize: 14, color: C.muted, lineHeight: 1.6, margin: '0 0 22px' }}>{u.description}</p>}
+          <div style={{ padding: 20, borderRadius: 16, background: C.amberSoft, border: `1px solid rgba(251,191,36,0.35)` }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 800, color: C.amber, marginBottom: 8 }}>
+              <Lightbulb size={15} /> {t.unitNotGenerated}
             </div>
-            <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
-              {t.coveredUnits}: {coveredCount}/{units.length}
+            <p style={{ fontSize: 13.5, color: '#fde68a', lineHeight: 1.55, margin: '0 0 14px' }}>{t.unitNotGeneratedDesc}</p>
+            <button onClick={() => generateUnit(idx)} disabled={busy} style={{ padding: '12px 20px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: busy ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+              {busy ? <LoaderCircle size={15} className="spin" /> : <Zap size={15} />}
+              {busy ? t.buildingUnit : t.generateUnit}
+            </button>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 16, paddingTop: 16, borderTop: `1px solid ${C.line}` }}>
+            <button onClick={goPrev} disabled={idx === 0} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', color: idx === 0 ? '#475569' : C.text, border: `1px solid ${C.line}`, cursor: idx === 0 ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 700 }}>
+              <ArrowLeft size={15} /> {t.prevUnit}
+            </button>
+            <button onClick={goNext} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 22px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', cursor: 'pointer', fontSize: 13.5, fontWeight: 800 }}>
+              {idx + 1 >= units.length ? t.finalExam : `${t.nextUnit}: ${units[idx + 1]?.title || ''}`} <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    const shared = unitShared[u.id]
+    return (
+      <div style={{ borderRadius: 20, background: C.card, border: `1px solid ${C.line}`, padding: isMobile ? 18 : 26 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 10.5, color: C.muted, letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 800 }}>{t.unitLabel} {u.number} {t.of} {units.length}</span>
+          {covered[u.id] && (
+            <span style={{ fontSize: 10.5, color: C.green, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Check size={11} /> {t.covered}</span>
+          )}
+          {shared !== undefined && (
+            <span style={{ fontSize: 10, padding: '2px 8px', borderRadius: 999, fontWeight: 800, background: shared ? C.greenSoft : C.amberSoft, color: shared ? C.green : C.amber, border: shared ? `1px solid ${C.green}44` : `1px solid ${C.amber}44` }}>
+              {shared ? t.sharedBadge : t.freshBadge}
+            </span>
+          )}
+        </div>
+        <h1 style={{ fontSize: isMobile ? 22 : 28, fontWeight: 800, margin: '0 0 20px', letterSpacing: '-0.3px' }}>{u.number}. {u.title}</h1>
+
+        {uAny.summary && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.blueSoft, border: `1px solid rgba(96,165,250,0.28)` }}>
+            <div style={{ fontSize: 10.5, color: C.blue, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 8 }}>{t.lblSummary}</div>
+            <div style={{ fontSize: 15, color: '#dbeafe', lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>{uAny.summary}</div>
+            {ex.explainSimple && (
+              <div style={{ marginTop: 14, padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+                <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 6 }}>{t.explainSimple}</div>
+                <div style={{ fontSize: 13.5, color: '#d1fae5', lineHeight: 1.6 }}>{ex.explainSimple}</div>
+              </div>
+            )}
+            <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <Chip icon={Lightbulb} label={t.chipExplainSimple} color="green" onClick={() => addToUnit('explain-simple')} busy={busyFor('explain-simple')} done={chipDone('explain-simple')} />
+              {!uAny.diagram && <Chip icon={Network} label={t.chipDiagram} color="blue" onClick={() => addToUnit('diagram')} busy={busyFor('diagram')} done={chipDone('diagram')} />}
+              <Chip icon={HelpCircle} label={t.chipHint} color="amber" onClick={() => addToUnit('hint')} busy={busyFor('hint')} done={false} />
             </div>
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', paddingTop: 18, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-          <button
-            onClick={goPrev}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '12px 18px',
-              borderRadius: 12,
-              background: 'rgba(255,255,255,0.04)',
-              color: '#e6edf7',
-              border: '1px solid rgba(255,255,255,0.08)',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 700,
-            }}
-          >
+        {uAny.microDrill && uAny.microDrill.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.greenSoft, border: `1px solid rgba(74,222,128,0.32)` }}>
+            <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Zap size={12} /> {t.lblMicroDrill}
+            </div>
+            {uAny.microDrill.map((q: QuizQ, qi: number) => renderQuiz(q, `md-${u.id}-${qi}`, qi))}
+          </div>
+        )}
+
+        {uAny.keyPoints && uAny.keyPoints.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.greenSoft, border: `1px solid rgba(74,222,128,0.22)` }}>
+            <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10 }}>{t.lblKeyPoints}</div>
+            <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {uAny.keyPoints.map((k: string, i: number) => <li key={i} style={{ fontSize: 14, color: '#cbd5e1', lineHeight: 1.55 }}>{k}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {uAny.definitions && uAny.definitions.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.greenSoft, border: `1px solid rgba(74,222,128,0.22)` }}>
+            <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10 }}>{t.lblDefinitions}</div>
+            {uAny.definitions.map((d: Definition, i: number) => (
+              <div key={i} style={{ padding: 14, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}`, marginBottom: 10 }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: '#d1fae5', marginBottom: 4 }}>{d.term}</div>
+                {d.definition && <div style={{ fontSize: 13.5, color: '#cbd5e1', lineHeight: 1.55, marginBottom: 6 }}>{d.definition}</div>}
+                {d.easy && <div style={{ fontSize: 13, color: '#a7f3d0', lineHeight: 1.5, marginBottom: 4 }}><strong>Easy:</strong> {d.easy}</div>}
+                {d.analogy && <div style={{ fontSize: 13, color: '#cbd5e1', fontStyle: 'italic', lineHeight: 1.5 }}>💡 {d.analogy}</div>}
+              </div>
+            ))}
+            {ex.analogies?.main && (
+              <div style={{ marginTop: 8, padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+                <div style={{ fontSize: 10.5, color: C.amber, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>{t.chipAnalogy}</div>
+                <div style={{ fontSize: 13.5, color: '#fde68a', fontStyle: 'italic', lineHeight: 1.55 }}>{ex.analogies.main}</div>
+              </div>
+            )}
+            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+              <Chip icon={Sparkles} label={t.chipAnalogy} color="amber" onClick={() => addToUnit('analogy')} busy={busyFor('analogy')} done={chipDone('analogy')} />
+            </div>
+          </div>
+        )}
+
+        {(uAny.diagram || (ex.extraDiagrams && ex.extraDiagrams.length > 0)) && (
+          <div style={{ marginBottom: 14 }}>
+            {uAny.diagram && <DiagramView diagram={uAny.diagram} label={t.lblDiagram} onExplain={() => { setChatInput('Explain the arrows in this diagram'); setChatOpen(true) }} />}
+            {(ex.extraDiagrams || []).map((d, i) => (
+              <div key={i} style={{ marginTop: 10 }}><DiagramView diagram={d} label={t.lblDiagram} /></div>
+            ))}
+          </div>
+        )}
+
+        {uAny.formula && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.purpleSoft, border: `1px solid rgba(167,139,250,0.28)` }}>
+            <div style={{ fontSize: 10.5, color: C.purple, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 8 }}>{t.lblFormula}</div>
+            <div style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13.5, color: C.text, whiteSpace: 'pre-wrap' }}>{uAny.formula}</div>
+            <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Chip icon={Play} label={t.chipWalk} color="purple" onClick={() => { setChatInput(`Walk me through this formula: ${uAny.formula}`); setChatOpen(true) }} />
+            </div>
+          </div>
+        )}
+
+        {uAny.examples && uAny.examples.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.amberSoft, border: `1px solid rgba(251,191,36,0.28)` }}>
+            <div style={{ fontSize: 10.5, color: C.amber, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10 }}>{t.lblExamples}</div>
+            {uAny.examples.map((exx: Example, i: number) => (
+              <div key={i} style={{ padding: 14, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}`, marginBottom: 10 }}>
+                {exx.title && <div style={{ fontSize: 12, fontWeight: 800, color: '#fde68a', marginBottom: 6 }}>{exx.title}</div>}
+                <div style={{ fontSize: 14, color: '#fef3c7', lineHeight: 1.6 }}>{exx.body}</div>
+              </div>
+            ))}
+            {(ex.extraExamples || []).map((exx, i) => (
+              <div key={`x-${i}`} style={{ padding: 14, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: `1px dashed rgba(251,191,36,0.4)`, marginBottom: 10 }}>
+                {exx.title && <div style={{ fontSize: 12, fontWeight: 800, color: '#fde68a', marginBottom: 6 }}>{exx.title}</div>}
+                <div style={{ fontSize: 14, color: '#fef3c7', lineHeight: 1.6 }}>{exx.body}</div>
+              </div>
+            ))}
+            <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+              <Chip icon={RotateCcw} label={t.chipExample} color="amber" onClick={() => addToUnit('example')} busy={busyFor('example')} done={chipDone('example')} />
+            </div>
+          </div>
+        )}
+
+        {uAny.tools && uAny.tools.length > 0 && (
+          <div style={{ marginBottom: 14, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <span style={{ fontSize: 10.5, color: C.muted, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase' }}>{t.lblTools}:</span>
+            {uAny.tools.map((tool: string, i: number) => (
+              <span key={i} style={{ padding: '4px 10px', borderRadius: 999, background: 'rgba(255,255,255,0.05)', border: `1px solid ${C.line}`, fontSize: 12, color: '#cbd5e1' }}>{tool}</span>
+            ))}
+          </div>
+        )}
+
+        {uAny.quiz && uAny.quiz.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.greenSoft, border: `1px solid rgba(74,222,128,0.32)` }}>
+            <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <ListChecks size={12} /> {t.lblQuiz}
+            </div>
+            {uAny.quiz.map((q: QuizQ, qi: number) => renderQuiz(q, `u-${u.id}-${qi}`, qi))}
+          </div>
+        )}
+
+        {ex.extraQuizzes && ex.extraQuizzes.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.greenSoft, border: `1px dashed rgba(74,222,128,0.45)` }}>
+            <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10 }}>{t.extraQuiz}</div>
+            {ex.extraQuizzes.map((q, qi) => renderQuiz(q, `u-${u.id}-x-${qi}`, qi))}
+          </div>
+        )}
+
+        {uAny.deep && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: 'rgba(74,222,128,0.05)', border: `1px solid rgba(74,222,128,0.25)` }}>
+            <div style={{ fontSize: 10.5, color: C.green, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <BookOpen size={12} /> {t.lblDeep}
+            </div>
+            <div style={{ fontSize: 14, color: '#dbe5f1', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{uAny.deep}</div>
+            {(ex.extraDeep || []).map((d, i) => (
+              <div key={i} style={{ marginTop: 12, padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px dashed rgba(74,222,128,0.4)` }}>
+                <div style={{ fontSize: 13.5, color: '#dbe5f1', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{d}</div>
+              </div>
+            ))}
+            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+              <Chip icon={BookOpen} label={t.chipDeep} color="green" onClick={() => addToUnit('deep')} busy={busyFor('deep')} done={chipDone('deep')} />
+            </div>
+          </div>
+        )}
+
+        {ex.hints && ex.hints.length > 0 && (
+          <div style={{ marginBottom: 14, padding: 18, borderRadius: 16, background: C.amberSoft, border: `1px dashed rgba(251,191,36,0.4)` }}>
+            <div style={{ fontSize: 10.5, color: C.amber, fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Lightbulb size={12} /> {t.hints}
+            </div>
+            {ex.hints.map((h, i) => <div key={i} style={{ fontSize: 13.5, color: '#fde68a', lineHeight: 1.6, marginBottom: 8 }}>{h}</div>)}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 8, paddingTop: 16, borderTop: `1px solid ${C.line}` }}>
+          <button onClick={goPrev} disabled={unitIdx === 0} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', color: unitIdx === 0 ? '#475569' : C.text, border: `1px solid ${C.line}`, cursor: unitIdx === 0 ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 700 }}>
             <ArrowLeft size={15} /> {t.prevUnit}
           </button>
-          <button
-            onClick={backToSpace}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '12px 22px',
-              borderRadius: 12,
-              background: '#1fd37a',
-              color: '#0b1220',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: 13.5,
-              fontWeight: 800,
-            }}
-          >
-            {t.submitFinal} <ArrowRight size={15} />
+          <button onClick={goNext} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 22px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', cursor: 'pointer', fontSize: 13.5, fontWeight: 800 }}>
+            {unitIdx + 1 >= units.length ? t.finalExam : `${t.nextUnit}: ${units[unitIdx + 1]?.title || ''}`} <ArrowRight size={15} />
           </button>
         </div>
       </div>
     )
   }
 
-  const renderUnit = (u: Unit) => (
-    <div style={{ borderRadius: 20, background: '#111a2e', border: '1px solid rgba(255,255,255,0.08)', padding: isMobile ? 18 : 26 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 800 }}>
-          {t.unit} {u.number} {lang === 'RW' ? 'kuri' : lang === 'FR' ? 'sur' : 'of'} {units.length}
-        </span>
-        {covered[u.id] && (
-          <>
-            <span style={{ color: '#475569' }}>·</span>
-            <span style={{ fontSize: 10.5, color: '#1fd37a', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Check size={11} /> {t.completed}
-            </span>
-          </>
-        )}
-      </div>
-
-      <h1 style={{ fontSize: isMobile ? 21 : 26, fontWeight: 800, margin: '0 0 4px', letterSpacing: '-0.3px' }}>
-        {u.number}. {u.title}
-      </h1>
-      {u.subtitle && <p style={{ fontSize: 13.5, color: '#94a3b8', margin: '0 0 18px' }}>{u.subtitle}</p>}
-
-      {u.summary && pace !== 'sprint' && (
-        <div style={{ marginBottom: 18, fontSize: 14.5, lineHeight: 1.65, color: '#dbe5f1', whiteSpace: 'pre-wrap' }}>{u.summary}</div>
-      )}
-
-      {u.keyPoints && u.keyPoints.length > 0 && (
-        <div style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 8 }}>
-            {t.keyPoints}
-          </div>
-          <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {u.keyPoints.map((k, i) => (
-              <li key={i} style={{ fontSize: 14, color: '#cbd5e1', lineHeight: 1.55 }}>
-                {k}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {u.definitions && u.definitions.length > 0 && pace !== 'sprint' && (
-        <div style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 8 }}>
-            {t.definitions}
-          </div>
-          {u.definitions.map((d, i) => (
-            <div
-              key={i}
-              style={{
-                padding: 14,
-                borderRadius: 12,
-                background: 'rgba(31,211,122,0.05)',
-                border: '1px solid rgba(31,211,122,0.22)',
-                marginBottom: 10,
-              }}
-            >
-              <div style={{ fontSize: 14, fontWeight: 800, color: '#d1fae5', marginBottom: 4 }}>{d.term}</div>
-              {d.definition && <div style={{ fontSize: 13.5, color: '#cbd5e1', lineHeight: 1.55, marginBottom: 4 }}>{d.definition}</div>}
-              {d.easy && (
-                <div style={{ fontSize: 13, color: '#a7f3d0', lineHeight: 1.5, marginBottom: 4 }}>
-                  <strong>{t.definitions}:</strong> {d.easy}
-                </div>
-              )}
-              {d.analogy && <div style={{ fontSize: 13, color: '#cbd5e1', fontStyle: 'italic', lineHeight: 1.5 }}>💡 {d.analogy}</div>}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {u.diagram && pace !== 'sprint' && <DiagramView diagram={u.diagram} label={t.diagramLabel} />}
-
-      {u.formula && pace !== 'sprint' && (
-        <div
-          style={{
-            marginBottom: 18,
-            padding: 14,
-            borderRadius: 12,
-            background: 'rgba(255,255,255,0.03)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-            fontSize: 13.5,
-            color: '#e6edf7',
-          }}
-        >
-          {u.formula}
-        </div>
-      )}
-
-      {u.examples && u.examples.length > 0 && pace !== 'sprint' && (
-        <div style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase', marginBottom: 8 }}>
-            {t.examples}
-          </div>
-          {u.examples.map((ex, i) => (
-            <div
-              key={i}
-              style={{
-                padding: 16,
-                borderRadius: 14,
-                background: 'rgba(59,130,246,0.08)',
-                border: '1px solid rgba(59,130,246,0.3)',
-                marginBottom: 10,
-              }}
-            >
-              {ex.title && <div style={{ fontSize: 12, fontWeight: 800, color: '#93c5fd', marginBottom: 6 }}>{ex.title}</div>}
-              <div style={{ fontSize: 14, color: '#dbeafe', lineHeight: 1.6 }}>{ex.body}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {u.tools && u.tools.length > 0 && (
-        <div style={{ marginBottom: 18, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 800, letterSpacing: 1.1, textTransform: 'uppercase' }}>{t.tools}:</span>
-          {u.tools.map((tool, i) => (
-            <span
-              key={i}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.05)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                fontSize: 12,
-                color: '#cbd5e1',
-              }}
-            >
-              {tool}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {pace === 'deep' && (
-        <div style={{ marginBottom: 22, padding: 16, borderRadius: 14, background: 'rgba(31,211,122,0.06)', border: '1px solid rgba(31,211,122,0.25)' }}>
-          <div
-            style={{
-              fontSize: 11,
-              color: '#1fd37a',
-              fontWeight: 800,
-              letterSpacing: 1,
-              textTransform: 'uppercase',
-              marginBottom: 8,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <BookOpen size={13} /> {t.deepDetails}
-          </div>
-          {expanding && (
-            <div style={{ fontSize: 12.5, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-              <LoaderCircle size={13} className="spin" /> {t.expandDeep}
-            </div>
-          )}
-          {u.deep && <div style={{ fontSize: 14, color: '#dbe5f1', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{u.deep}</div>}
-        </div>
-      )}
-
-      {pace !== 'sprint' && u.quiz && u.quiz.length > 0 && (
-        <div style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 11, color: '#94a3b8', letterSpacing: 1.2, textTransform: 'uppercase', fontWeight: 700, marginBottom: 4 }}>
-            {t.unitQuiz}
-          </div>
-          {u.quiz.map((q, qi) => renderQuiz(q, `u-${unitIdx}-${qi}`, qi))}
-        </div>
-      )}
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 14, paddingTop: 18, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-        <button
-          onClick={goPrev}
-          disabled={unitIdx === 0 && !showFinal}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '12px 18px',
-            borderRadius: 12,
-            background: 'rgba(255,255,255,0.04)',
-            color: unitIdx === 0 ? '#475569' : '#e6edf7',
-            border: '1px solid rgba(255,255,255,0.08)',
-            cursor: unitIdx === 0 ? 'not-allowed' : 'pointer',
-            fontSize: 13,
-            fontWeight: 700,
-          }}
-        >
-          <ArrowLeft size={15} /> {t.prevUnit}
-        </button>
-        <button
-          onClick={goNext}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '12px 22px',
-            borderRadius: 12,
-            background: '#1fd37a',
-            color: '#0b1220',
-            border: 'none',
-            cursor: 'pointer',
-            fontSize: 13.5,
-            fontWeight: 800,
-          }}
-        >
-          {unitIdx + 1 >= units.length ? t.finalExam : `${t.nextUnit}: ${units[unitIdx + 1]?.title || ''}`}
-          <ArrowRight size={15} />
-        </button>
-      </div>
-    </div>
-  )
-
   return (
-    <div style={{ minHeight: '100vh', width: '100%', background: '#0b1220', color: '#e6edf7', display: 'flex', flexDirection: 'column' }}>
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '14px 20px',
-          borderBottom: '1px solid rgba(255,255,255,0.06)',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
+    <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'flex', flexDirection: 'column' }}>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 20px', borderBottom: `1px solid ${C.line}`, gap: 12, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button
-            onClick={backToSpace}
-            title={t.back}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 12px',
-              borderRadius: 10,
-              background: 'rgba(255,255,255,0.04)',
-              color: '#cbd5e1',
-              border: '1px solid rgba(255,255,255,0.08)',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
+          <button onClick={backToSpace} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', color: '#cbd5e1', border: `1px solid ${C.line}`, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>
             <ArrowLeft size={16} /> {t.back}
           </button>
-          <div style={{ width: 32, height: 32, borderRadius: 9, background: '#1fd37a', display: 'grid', placeItems: 'center', color: '#0b1220', fontWeight: 800, fontSize: 13 }}>
-            VL
-          </div>
+          <div style={{ width: 32, height: 32, borderRadius: 9, background: C.green, display: 'grid', placeItems: 'center', color: '#0b1220', fontWeight: 800, fontSize: 13 }}>VL</div>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 0.2 }}>Vibe Learning</div>
-            <div style={{ fontSize: 10, color: '#94a3b8', letterSpacing: 1.4, textTransform: 'uppercase' }}>{topicLabel}</div>
+            <div style={{ fontSize: 13, fontWeight: 800 }}>Vibe Learning</div>
+            <div style={{ fontSize: 10, color: C.muted, letterSpacing: 1.4, textTransform: 'uppercase' }}>{topicLabel}</div>
           </div>
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-              padding: 4,
-              borderRadius: 10,
-              background: 'rgba(255,255,255,0.04)',
-              border: '1px solid rgba(255,255,255,0.08)',
-            }}
-          >
-            <Globe size={14} color="#94a3b8" />
-            {(['EN', 'RW', 'FR'] as Lang[]).map((l) => (
-              <button
-                key={l}
-                onClick={() => switchLang(l)}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: 11,
-                  fontWeight: 800,
-                  background: lang === l ? '#1fd37a' : 'transparent',
-                  color: lang === l ? '#0b1220' : '#94a3b8',
-                }}
-              >
-                {l}
-              </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: 4, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+            <Globe size={14} color={C.muted} />
+            {(['EN', 'RW', 'FR'] as Lang[]).map(l => (
+              <button key={l} onClick={() => switchLang(l)} style={{ padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 800, background: lang === l ? C.green : 'transparent', color: lang === l ? '#0b1220' : C.muted }}>{l}</button>
             ))}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 11, color: '#94a3b8', letterSpacing: 0.6 }}>{t.pace}</span>
-            <div
-              style={{
-                display: 'flex',
-                gap: 4,
-                padding: 4,
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.04)',
-                border: '1px solid rgba(255,255,255,0.08)',
-              }}
-            >
-              {([
-                { id: 'flow', label: t.paceFlow },
-                { id: 'sprint', label: t.paceSprint },
-                { id: 'deep', label: t.paceDeep },
-              ] as const).map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => setPace(p.id)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 999,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    border: 'none',
-                    cursor: 'pointer',
-                    background: pace === p.id ? '#1fd37a' : 'transparent',
-                    color: pace === p.id ? '#0b1220' : '#94a3b8',
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
       </header>
 
-      <div style={{ padding: '14px 20px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ fontSize: 12, color: '#94a3b8', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <span>
-            {t.topic}: <span style={{ color: '#e6edf7', fontWeight: 700 }}>{path?.title || title}</span>
-          </span>
-          <span
-            style={{
-              marginLeft: 8,
-              padding: '2px 8px',
-              borderRadius: 999,
-              fontSize: 10,
-              fontWeight: 800,
-              letterSpacing: 0.4,
-              background: sharedSummary ? 'rgba(31,211,122,0.15)' : 'rgba(251,191,36,0.15)',
-              color: sharedSummary ? '#1fd37a' : '#fbbf24',
-              border: sharedSummary ? '1px solid rgba(31,211,122,0.4)' : '1px solid rgba(251,191,36,0.4)',
-            }}
-          >
-            {sharedSummary ? t.sharedSummary : t.freshSummary}
-          </span>
-          <span>
-            · {units.length} {t.unit.toLowerCase()}
-            {units.length > 1 ? 's' : ''}
-            {path?.estimatedMinutes ? ` · ~${path.estimatedMinutes} min` : ''}
-          </span>
-          <span>
-            ·{' '}
-            <span style={{ color: '#1fd37a', fontWeight: 700 }}>
-              {coveredCount}/{units.length} {t.coveredUnits}
-            </span>
-          </span>
-          <span>
-            ·{' '}
-            <span style={{ color: '#1fd37a', fontWeight: 700 }}>
-              {pct}% {t.mastered}
-            </span>
-          </span>
-          {missingCount > 0 ? (
-            <span>
-              ·{' '}
-              <span style={{ color: '#fbbf24', fontWeight: 700 }}>
-                {missingCount} {t.missingUnits.toLowerCase()}
-              </span>
-            </span>
-          ) : (
-            <span>
-              · <span style={{ color: '#1fd37a', fontWeight: 700 }}>{t.allCovered}</span>
-            </span>
-          )}
+      <div style={{ padding: '12px 20px 8px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ fontSize: 12, color: C.muted, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <span>{title}</span>
+          {sharedOutline && <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: C.greenSoft, color: C.green, border: `1px solid ${C.green}44` }}>{t.sharedBadge}</span>}
+          <span>· {units.length} {t.unitLabel.toLowerCase()}</span>
+          <span>· <span style={{ color: C.green, fontWeight: 700 }}>{coveredCount}/{units.length} {t.covered.toLowerCase()}</span></span>
+          <span>· <span style={{ color: C.green, fontWeight: 700 }}>{pct}%</span></span>
+          {missingCount > 0 && <span>· <span style={{ color: C.amber, fontWeight: 700 }}>{missingCount} {t.showMissing.toLowerCase()}</span></span>}
         </div>
         <div style={{ height: 6, borderRadius: 999, background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
-          <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg,#1fd37a,#14b86a)', transition: 'width 0.3s ease' }} />
+          <div style={{ width: `${pct}%`, height: '100%', background: `linear-gradient(90deg,${C.green},#22c55e)`, transition: 'width 0.3s' }} />
         </div>
       </div>
 
       {isMobile && (
-        <div style={{ padding: '6px 12px 10px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
-            {units.map((u, i) => {
-              const isActive = !showFinal && i === unitIdx
-              const isCov = !!covered[u.id]
-              return (
-                <button
-                  key={u.id}
-                  onClick={() => goToUnit(i)}
-                  style={{
-                    flexShrink: 0,
-                    minWidth: 170,
-                    textAlign: 'left',
-                    padding: '8px 12px',
-                    borderRadius: 12,
-                    background: isActive ? 'rgba(31,211,122,0.14)' : 'rgba(255,255,255,0.03)',
-                    border: isActive
-                      ? '1px solid rgba(31,211,122,0.5)'
-                      : isCov
-                        ? '1px solid rgba(31,211,122,0.25)'
-                        : '1px solid rgba(255,255,255,0.08)',
-                    color: '#e6edf7',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <span
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      fontSize: 10,
-                      color: isCov ? '#1fd37a' : '#94a3b8',
-                      textTransform: 'uppercase',
-                      letterSpacing: 0.6,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {isCov ? <Check size={10} /> : null} {t.unit} {u.number}
-                  </span>
-                  <div style={{ fontSize: 12, fontWeight: isActive ? 800 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {u.title}
-                  </div>
-                </button>
-              )
-            })}
-            <button
-              onClick={() => {
-                setShowFinal(true)
-                window.scrollTo({ top: 0, behavior: 'smooth' })
-              }}
-              style={{
-                flexShrink: 0,
-                minWidth: 150,
-                textAlign: 'left',
-                padding: '8px 12px',
-                borderRadius: 12,
-                background: showFinal ? 'rgba(251,191,36,0.15)' : 'rgba(255,255,255,0.03)',
-                border: showFinal ? '1px solid rgba(251,191,36,0.5)' : '1px solid rgba(255,255,255,0.08)',
-                color: '#fbbf24',
-                cursor: 'pointer',
-              }}
-            >
-              <span style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: 700 }}>{t.finalExam}</span>
-              <div style={{ fontSize: 12, fontWeight: 800 }}>🏁</div>
-            </button>
-          </div>
+        <div style={{ padding: '6px 12px 10px', borderBottom: `1px solid ${C.line}`, overflowX: 'auto', display: 'flex', gap: 8 }}>
+          {units.map((u, i) => {
+            const active = !showFinal && i === unitIdx
+            const isCov = !!covered[u.id]
+            return (
+              <button key={u.id} onClick={() => goToUnit(i)} style={{ flexShrink: 0, minWidth: 150, textAlign: 'left', padding: '8px 12px', borderRadius: 12, background: active ? C.greenSoft : 'rgba(255,255,255,0.03)', border: active ? `1px solid ${C.green}88` : isCov ? `1px solid ${C.green}44` : `1px solid ${C.line}`, color: C.text, cursor: 'pointer' }}>
+                <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: 700, color: isCov ? C.green : C.muted }}>{isCov ? <Check size={10} /> : null} {t.unitLabel} {u.number}</div>
+                <div style={{ fontSize: 12, fontWeight: active ? 800 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.title}</div>
+              </button>
+            )
+          })}
         </div>
       )}
 
-      <div
-        style={{
-          flex: 1,
-          display: 'flex',
-          gap: 20,
-          padding: '16px 20px 28px',
-          maxWidth: 1280,
-          width: '100%',
-          margin: '0 auto',
-          flexWrap: 'wrap',
-        }}
-      >
+      <div style={{ flex: 1, display: 'flex', gap: 20, padding: '16px 20px 28px', maxWidth: 1520, width: '100%', margin: '0 auto', flexWrap: 'wrap' }}>
         {!isMobile && (
-          <aside
-            style={{
-              width: 300,
-              flexShrink: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              padding: '4px 12px 4px 0',
-              borderRight: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <div style={{ fontSize: 11, color: '#94a3b8', letterSpacing: 1.2, textTransform: 'uppercase' }}>{t.visualPathway}</div>
+          <aside style={{ width: 280, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 12, borderRight: `1px solid ${C.line}` }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase' }}>{t.units}</div>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  onClick={() => setOnlyMissing(false)}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: 999,
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    background: !onlyMissing ? '#1fd37a' : 'transparent',
-                    color: !onlyMissing ? '#0b1220' : '#94a3b8',
-                  }}
-                >
-                  {t.showAll}
-                </button>
-                <button
-                  onClick={() => setOnlyMissing(true)}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: 999,
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    background: onlyMissing ? '#fbbf24' : 'transparent',
-                    color: onlyMissing ? '#0b1220' : '#94a3b8',
-                  }}
-                >
-                  {t.showMissing} ({missingCount})
-                </button>
+                <button onClick={() => setOnlyMissing(false)} style={{ padding: '4px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, cursor: 'pointer', border: `1px solid ${C.line}`, background: !onlyMissing ? C.green : 'transparent', color: !onlyMissing ? '#0b1220' : C.muted }}>{t.showAll}</button>
+                <button onClick={() => setOnlyMissing(true)} style={{ padding: '4px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, cursor: 'pointer', border: `1px solid ${C.line}`, background: onlyMissing ? C.amber : 'transparent', color: onlyMissing ? '#0b1220' : C.muted }}>{t.showMissing} ({missingCount})</button>
               </div>
             </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', maxHeight: 'calc(100vh - 260px)', paddingRight: 4 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', maxHeight: 'calc(100vh - 300px)', paddingRight: 4 }}>
               {visibleUnits.map(({ u, i }) => {
-                const isActive = !showFinal && i === unitIdx
+                const active = !showFinal && i === unitIdx
                 const isCov = !!covered[u.id]
+                const hasSummary = !!(u as any).summary
                 return (
-                  <button
-                    key={u.id}
-                    onClick={() => goToUnit(i)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      padding: '10px 12px',
-                      borderRadius: 12,
-                      background: isActive ? 'rgba(31,211,122,0.10)' : 'rgba(255,255,255,0.03)',
-                      border: isActive
-                        ? '1px solid rgba(31,211,122,0.45)'
-                        : isCov
-                          ? '1px solid rgba(31,211,122,0.2)'
-                          : '1px solid rgba(255,255,255,0.06)',
-                      color: '#e6edf7',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: 999,
-                        display: 'grid',
-                        placeItems: 'center',
-                        background: isCov || isActive ? '#1fd37a' : 'rgba(255,255,255,0.06)',
-                        color: isCov || isActive ? '#0b1220' : '#94a3b8',
-                        fontWeight: 800,
-                        fontSize: 11,
-                        flexShrink: 0,
-                        boxShadow: isActive ? '0 0 0 4px rgba(31,211,122,0.25)' : 'none',
-                      }}
-                    >
+                  <button key={u.id} onClick={() => goToUnit(i)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 12, background: active ? C.greenSoft : 'rgba(255,255,255,0.03)', border: active ? `1px solid ${C.green}88` : isCov ? `1px solid ${C.green}44` : `1px solid ${C.line}`, color: C.text, cursor: 'pointer', textAlign: 'left' }}>
+                    <span style={{ width: 26, height: 26, borderRadius: 999, display: 'grid', placeItems: 'center', background: isCov ? C.green : active ? C.green : 'rgba(255,255,255,0.06)', color: isCov || active ? '#0b1220' : C.muted, fontWeight: 800, fontSize: 11, flexShrink: 0, boxShadow: active ? `0 0 0 4px ${C.greenSoft}` : 'none' }}>
                       {isCov ? <Check size={13} /> : u.number}
                     </span>
                     <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 12,
-                          fontWeight: isActive ? 800 : 600,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          maxWidth: 210,
-                        }}
-                      >
-                        {u.title}
-                      </div>
-                      <div style={{ fontSize: 10, color: '#94a3b8' }}>{isCov ? t.completed : isActive ? t.active : t.next}</div>
+                      <div style={{ fontSize: 12.5, fontWeight: active ? 800 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 190 }}>{u.title}</div>
+                      <div style={{ fontSize: 10, color: C.muted }}>{isCov ? t.covered : active ? t.active : hasSummary ? t.next : t.unitPlaceholder}</div>
                     </div>
                   </button>
                 )
               })}
-              <button
-                onClick={() => {
-                  setShowFinal(true)
-                  window.scrollTo({ top: 0, behavior: 'smooth' })
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 12,
-                  marginTop: 6,
-                  background: showFinal ? 'rgba(251,191,36,0.15)' : 'rgba(255,255,255,0.03)',
-                  border: showFinal ? '1px solid rgba(251,191,36,0.5)' : '1px solid rgba(251,191,36,0.25)',
-                  color: '#fbbf24',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  fontWeight: 800,
-                  fontSize: 12.5,
-                }}
-              >
+
+              {!showAddUnit && (
+                <button onClick={() => setShowAddUnit(true)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 12, marginTop: 6, background: 'transparent', border: `1px dashed ${C.line}`, color: C.muted, cursor: 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                  <Plus size={14} /> {t.addUnit}
+                </button>
+              )}
+              {showAddUnit && (
+                <div style={{ padding: 12, borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+                  <div style={{ fontSize: 11.5, color: C.muted, marginBottom: 8 }}>{t.addUnitPrompt}</div>
+                  <input value={addUnitPrompt} onChange={e => setAddUnitPrompt(e.target.value)} placeholder={t.addUnitPlaceholder} style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}`, borderRadius: 8, padding: '8px 10px', color: C.text, fontSize: 12.5, outline: 'none', marginBottom: 8 }} />
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button onClick={handleAddUnit} disabled={!addUnitPrompt.trim() || addingUnit} style={{ flex: 1, padding: '8px 10px', borderRadius: 8, background: addingUnit ? 'rgba(74,222,128,0.3)' : C.green, color: '#0b1220', border: 'none', fontWeight: 800, fontSize: 12, cursor: addingUnit ? 'wait' : 'pointer' }}>
+                      {addingUnit ? t.addingUnit : t.addUnitConfirm}
+                    </button>
+                    <button onClick={() => { setShowAddUnit(false); setAddUnitPrompt('') }} style={{ padding: '8px 10px', borderRadius: 8, background: 'transparent', color: C.muted, border: `1px solid ${C.line}`, fontSize: 12, cursor: 'pointer' }}>{t.addUnitCancel}</button>
+                  </div>
+                </div>
+              )}
+
+              <button onClick={() => { setShowFinal(true); window.scrollTo({ top: 0, behavior: 'smooth' }) }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 12, marginTop: 6, background: showFinal ? C.amberSoft : 'rgba(255,255,255,0.03)', border: showFinal ? `1px solid ${C.amber}88` : `1px solid ${C.amber}55`, color: C.amber, cursor: 'pointer', fontWeight: 800, fontSize: 12.5, textAlign: 'left' }}>
                 <ClipboardCheck size={16} /> {t.finalExam}
               </button>
             </div>
           </aside>
         )}
 
-        <main style={{ flex: 1, minWidth: 0, maxWidth: 860, margin: '0 auto' }}>
-          {showFinal ? (
-            renderFinalExam()
-          ) : unit ? (
-            renderUnit(unit)
-          ) : (
-            <div style={{ padding: 24, borderRadius: 16, background: '#111a2e', border: '1px solid rgba(255,255,255,0.08)', textAlign: 'center' }}>
-              <div style={{ fontSize: 14, color: '#94a3b8', marginBottom: 12 }}>{t.allCovered}</div>
-              <button
-                onClick={() => setOnlyMissing(false)}
-                style={{ padding: '10px 16px', borderRadius: 10, background: '#1fd37a', color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer' }}
-              >
-                {t.showAll}
-              </button>
+        <main style={{ flex: 1, minWidth: 0, maxWidth: 900, margin: '0 auto' }}>
+          {showFinal ? renderFinalExam() : unit ? renderUnit(unit) : (
+            <div style={{ padding: 24, borderRadius: 16, background: C.card, border: `1px solid ${C.line}`, textAlign: 'center' }}>
+              <div style={{ color: C.muted }}>{t.allCovered}</div>
             </div>
           )}
         </main>
-      </div>
 
-      <button
-        onClick={() => setChatOpen((v) => !v)}
-        style={{
-          position: 'fixed',
-          right: 20,
-          bottom: 20,
-          zIndex: 40,
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '12px 18px',
-          borderRadius: 999,
-          background: '#1fd37a',
-          color: '#0b1220',
-          border: 'none',
-          fontWeight: 800,
-          fontSize: 13,
-          cursor: 'pointer',
-          boxShadow: '0 8px 24px rgba(31,211,122,0.35)',
-        }}
-      >
-        {chatOpen ? <X size={16} /> : <MessageCircle size={16} />}
-        {chatOpen ? 'Close' : t.askAI}
-      </button>
-
-      {chatOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            right: isMobile ? 10 : 20,
-            left: isMobile ? 10 : 'auto',
-            bottom: isMobile ? 72 : 80,
-            zIndex: 41,
-            width: isMobile ? 'auto' : 420,
-            maxHeight: isMobile ? '65vh' : '74vh',
-            display: 'flex',
-            flexDirection: 'column',
-            borderRadius: 16,
-            background: '#111a2e',
-            border: '1px solid rgba(31,211,122,0.35)',
-            boxShadow: '0 16px 48px rgba(0,0,0,0.5)',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              padding: '10px 14px',
-              borderBottom: '1px solid rgba(255,255,255,0.08)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <MessageCircle size={15} color="#1fd37a" style={{ flexShrink: 0 }} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 800 }}>{t.askAI}</div>
-                <div style={{ fontSize: 10.5, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {path?.title || title}
-                  {unit ? ` · ${unit.title}` : ''}
+        {!isMobile && (
+          <aside style={{ width: 280, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ padding: 16, borderRadius: 16, background: C.card, border: `1px solid ${C.line}` }}>
+              <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 10 }}>{t.progress}</div>
+              {units.slice(0, 12).map((u) => (
+                <div key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <span style={{ width: 16, height: 16, borderRadius: 999, display: 'grid', placeItems: 'center', background: covered[u.id] ? C.green : 'rgba(255,255,255,0.06)', color: covered[u.id] ? '#0b1220' : C.muted, fontSize: 9, fontWeight: 800 }}>{covered[u.id] ? <Check size={10} /> : ''}</span>
+                  <span style={{ fontSize: 12, color: covered[u.id] ? '#cbd5e1' : C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.title}</span>
                 </div>
-              </div>
+              ))}
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                onClick={() => setChatMode('class')}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: 8,
-                  fontSize: 11,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  background: chatMode === 'class' ? '#1fd37a' : 'transparent',
-                  color: chatMode === 'class' ? '#0b1220' : '#94a3b8',
-                }}
-              >
-                {t.classMode}
-              </button>
-              <button
-                onClick={() => setChatMode('general')}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: 8,
-                  fontSize: 11,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  background: chatMode === 'general' ? '#1fd37a' : 'transparent',
-                  color: chatMode === 'general' ? '#0b1220' : '#94a3b8',
-                }}
-              >
-                {t.generalMode}
-              </button>
-            </div>
-          </div>
 
-          <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10, minHeight: 180 }}>
-            {messages.length === 0 && <div style={{ fontSize: 12.5, color: '#94a3b8', lineHeight: 1.55 }}>{t.askPlaceholder}</div>}
-            {messages.map((m, i) => (
-              <div
-                key={i}
-                style={{
-                  alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: '90%',
-                  padding: '10px 12px',
-                  borderRadius: 12,
-                  background: m.role === 'user' ? 'rgba(31,211,122,0.18)' : 'rgba(255,255,255,0.05)',
-                  border: m.role === 'user' ? '1px solid rgba(31,211,122,0.4)' : '1px solid rgba(255,255,255,0.08)',
-                  fontSize: 13,
-                  lineHeight: 1.55,
-                  color: '#e6edf7',
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
-                <div>{m.text}</div>
-                {m.diagram && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      padding: 10,
-                      borderRadius: 10,
-                      background: 'rgba(59,130,246,0.10)',
-                      border: '1px solid rgba(59,130,246,0.35)',
-                    }}
-                  >
-                    <div style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Network size={13} /> {m.diagram.title || 'Diagram'}
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                      {(m.diagram.nodes || []).map((n: any, j: number) => (
-                        <span key={j} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <span
-                            style={{
-                              padding: '5px 9px',
-                              borderRadius: 8,
-                              background: 'rgba(255,255,255,0.06)',
-                              border: '1px solid rgba(255,255,255,0.12)',
-                              fontSize: 12,
-                            }}
-                          >
-                            {typeof n === 'string' ? n : n.label || ''}
-                          </span>
-                          {j < (m.diagram.nodes || []).length - 1 && <span style={{ color: '#64748b' }}>→</span>}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {m.test && Array.isArray(m.test) && m.test.length > 0 && (
-                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {m.test.map((q: any, j: number) => (
-                      <div
-                        key={j}
-                        style={{
-                          padding: 10,
-                          borderRadius: 10,
-                          background: 'rgba(31,211,122,0.06)',
-                          border: '1px solid rgba(31,211,122,0.25)',
-                        }}
-                      >
-                        <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
-                          {j + 1}. {q.question}
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {(q.options || []).map((o: string, oi: number) => (
-                            <div key={oi} style={{ fontSize: 12, color: oi === q.correctIndex ? '#1fd37a' : '#cbd5e1' }}>
-                              {String.fromCharCode(65 + oi)}. {o}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            {chatBusy && (
-              <div style={{ alignSelf: 'flex-start', fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <LoaderCircle size={13} className="spin" /> …
+            {unit && (unit as any).summary && (
+              <div style={{ padding: 16, borderRadius: 16, background: C.card, border: `1px solid ${C.line}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 4 }}>For this unit</div>
+                <button onClick={() => addToUnit('test')} disabled={busyFor('test')} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.greenSoft, color: C.green, border: `1px solid ${C.green}44`, cursor: busyFor('test') ? 'wait' : 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                  {busyFor('test') ? <LoaderCircle size={14} className="spin" /> : <ListChecks size={14} />} {t.testMe}
+                </button>
+                <button onClick={() => addToUnit('hint')} disabled={busyFor('hint')} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.amberSoft, color: C.amber, border: `1px solid ${C.amber}44`, cursor: busyFor('hint') ? 'wait' : 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                  {busyFor('hint') ? <LoaderCircle size={14} className="spin" /> : <Lightbulb size={14} />} {t.hintMe}
+                </button>
+                <button onClick={() => setChatOpen(true)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, background: C.blueSoft, color: C.blue, border: `1px solid ${C.blue}44`, cursor: 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                  <HelpCircle size={14} /> {t.askMe}
+                </button>
               </div>
             )}
-          </div>
+          </aside>
+        )}
+      </div>
 
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-            {[
-              { label: t.simplify, cmd: 'simplify this unit' },
-              { label: t.examples, cmd: 'give me another specific example' },
-              { label: t.diagramLabel, cmd: 'give me a diagram' },
-              { label: t.unitQuiz, cmd: 'make a test' },
-            ].map((s) => (
-              <button
-                key={s.cmd}
-                onClick={() => {
-                  setChatInput(s.cmd)
-                  setTimeout(() => {
-                    void sendChat()
-                  }, 0)
-                }}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: 999,
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  background: 'rgba(31,211,122,0.08)',
-                  color: '#86efac',
-                  border: '1px solid rgba(31,211,122,0.35)',
-                }}
-              >
-                {s.label}
-              </button>
+      {chatOpen && (
+        <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: isMobile ? '100%' : 380, background: C.card, borderLeft: `1px solid ${C.line}`, zIndex: 60, display: 'flex', flexDirection: 'column', boxShadow: '0 0 40px rgba(0,0,0,0.5)' }}>
+          <div style={{ padding: '12px 14px', borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <MessageCircle size={16} color={C.green} />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 800 }}>{t.askAI}</div>
+                <div style={{ fontSize: 10.5, color: C.muted }}>{path?.title || title}{unit ? ` · ${unit.title}` : ''}</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button onClick={() => setChatMode('class')} style={{ padding: '5px 10px', borderRadius: 8, fontSize: 11, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === 'class' ? C.green : 'transparent', color: chatMode === 'class' ? '#0b1220' : C.muted }}>{t.classMode}</button>
+              <button onClick={() => setChatMode('general')} style={{ padding: '5px 10px', borderRadius: 8, fontSize: 11, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === 'general' ? C.green : 'transparent', color: chatMode === 'general' ? '#0b1220' : C.muted }}>{t.generalMode}</button>
+              <button onClick={() => setChatOpen(false)} style={{ padding: '6px 8px', borderRadius: 8, background: 'transparent', color: C.muted, border: `1px solid ${C.line}`, cursor: 'pointer' }}><X size={14} /></button>
+            </div>
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {messages.length === 0 && <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55 }}>{t.askPlaceholder}</div>}
+            {messages.map((m, i) => (
+              <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '90%', padding: '10px 12px', borderRadius: 12, background: m.role === 'user' ? C.greenSoft : 'rgba(255,255,255,0.05)', border: m.role === 'user' ? `1px solid ${C.green}55` : `1px solid ${C.line}`, fontSize: 13, lineHeight: 1.55, color: C.text, whiteSpace: 'pre-wrap' }}>
+                {m.text}
+              </div>
             ))}
+            {chatBusy && <div style={{ alignSelf: 'flex-start', fontSize: 12, color: C.muted, display: 'flex', alignItems: 'center', gap: 6 }}><LoaderCircle size={13} className="spin" /> {t.thinking}</div>}
           </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              void sendChat()
-            }}
-            style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}
-          >
-            <input
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              placeholder={t.askPlaceholder}
-              style={{
-                flex: 1,
-                border: 'none',
-                outline: 'none',
-                background: 'rgba(255,255,255,0.04)',
-                color: '#e6edf7',
-                padding: '10px 12px',
-                borderRadius: 10,
-                fontSize: 13,
-              }}
-            />
-            <button
-              type="submit"
-              disabled={!chatInput.trim() || chatBusy}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 10,
-                background: chatInput.trim() && !chatBusy ? '#1fd37a' : 'rgba(31,211,122,0.3)',
-                color: '#0b1220',
-                border: 'none',
-                display: 'grid',
-                placeItems: 'center',
-                cursor: chatInput.trim() && !chatBusy ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <Send size={15} />
-            </button>
+          <form onSubmit={e => { e.preventDefault(); void sendChat() }} style={{ display: 'flex', gap: 8, padding: 10, borderTop: `1px solid ${C.line}` }}>
+            <input value={chatInput} onChange={e => setChatInput(e.target.value)} placeholder={t.askPlaceholder} style={{ flex: 1, border: 'none', outline: 'none', background: 'rgba(255,255,255,0.04)', color: C.text, padding: '10px 12px', borderRadius: 10, fontSize: 13 }} />
+            <button type="submit" disabled={!chatInput.trim() || chatBusy} style={{ width: 40, height: 40, borderRadius: 10, background: chatInput.trim() && !chatBusy ? C.green : 'rgba(74,222,128,0.3)', color: '#0b1220', border: 'none', display: 'grid', placeItems: 'center', cursor: chatInput.trim() && !chatBusy ? 'pointer' : 'not-allowed' }}><Send size={15} /></button>
           </form>
         </div>
+      )}
+
+      {!chatOpen && (
+        <button onClick={() => setChatOpen(true)} style={{ position: 'fixed', right: 20, bottom: 20, zIndex: 40, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderRadius: 999, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, fontSize: 13, cursor: 'pointer', boxShadow: '0 8px 24px rgba(74,222,128,0.35)' }}>
+          <MessageCircle size={16} /> {t.askAI}
+        </button>
       )}
     </div>
   )

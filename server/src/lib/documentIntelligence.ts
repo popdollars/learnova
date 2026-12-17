@@ -60,7 +60,6 @@ async function processDocument(documentId: string, buffer: Buffer, mimeType: str
   }
 }
 
-/* Safe JSON extractor + auto repair for Groq output */
 function safeParseJson(raw: string): any {
   if (!raw) throw new Error("Empty AI response");
   let cleaned = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
@@ -70,12 +69,10 @@ function safeParseJson(raw: string): any {
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
     let slice = start !== -1 ? cleaned.slice(start, end !== -1 ? end + 1 : undefined) : cleaned;
-
     try {
       return JSON.parse(slice);
     } catch {
-      let inStr = false;
-      let escaped = false;
+      let inStr = false, escaped = false;
       const stack: string[] = [];
       for (let i = 0; i < slice.length; i++) {
         const ch = slice[i];
@@ -97,157 +94,119 @@ function safeParseJson(raw: string): any {
   }
 }
 
+function summaryClean(input: string, maxWords = 160): string {
+  if (!input) return "";
+  let s = String(input);
+  s = s.replace(/^#+\s*/gm, "");
+  s = s.replace(/```[\s\S]*?```/g, "");
+  s = s.replace(/\*\*/g, "");
+  s = s.replace(/^\s*[-*]\s+/gm, "");
+  s = s
+    .split("\n")
+    .filter((line) => {
+      const l = line.trim().toLowerCase();
+      if (!l) return true;
+      if (l.startsWith("welcome to")) return false;
+      if (l.startsWith("feel free")) return false;
+      if (l.startsWith("let me know if")) return false;
+      if (l.startsWith("hope this helps")) return false;
+      return true;
+    })
+    .join("\n")
+    .trim();
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length > maxWords) s = words.slice(0, maxWords).join(" ") + "…";
+  return s;
+}
+
 function mapQuiz(q: any) {
   return {
     question: String(q?.question || ""),
-    options:
-      Array.isArray(q?.options) && q.options.length >= 2
-        ? q.options.map(String)
-        : ["Yes", "No"],
+    options: Array.isArray(q?.options) && q.options.length >= 2 ? q.options.map(String) : ["Yes", "No"],
     correctIndex: Number.isFinite(q?.correctIndex) ? q.correctIndex : 0,
     feedback: String(q?.feedback || ""),
   };
 }
 
-/* Canonical pathway hash — deterministic, shared per class + language + doc */
-function pathwayHashFor(gk: string, language: string, goal: string, sourceText: string): string {
-  const cacheKey = gk + "::pathway8::" + language + "::" + hashText((goal || "") + "::" + sourceText);
-  return crypto.createHash("md5").update(cacheKey).digest("hex");
+const PLAIN_ENGLISH_RULES = `
+PLAIN-ENGLISH RULES:
+- Write like you are explaining to a first-year student. Short sentences. One idea per sentence.
+- If you use a technical word from the notes, explain it in one short line right after.
+- No "Welcome to…", "Feel free to…", "Let me know…", "Hope this helps…".
+- No markdown headings (##, ###). No code fences.
+- Keep it tight. Short = better.
+`;
+
+const JSON_ONLY_RULE = `Output ONLY one valid JSON object matching the schema. Start with "{". End with "}". Nothing before, nothing after. No markdown, no code fences.`;
+
+function docHashFor(gk: string, language: string, goal: string, sourceText: string): string {
+  return crypto
+    .createHash("md5")
+    .update(gk + "::pathway10::" + language + "::" + hashText((goal || "") + "::" + sourceText))
+    .digest("hex");
 }
 
-function normalizePathway(pathway: any, title: string): any {
-  pathway.topic = String(pathway.topic || title);
-  pathway.title = String(pathway.title || title);
-  pathway.estimatedMinutes = Number(pathway.estimatedMinutes) || Math.max(8, (pathway.units?.length || 1) * 2);
+const KEY = {
+  outline: (h: string, lang: string) => `${h}::outline::${lang}`,
+  unit: (h: string, lang: string, unitId: string) => `${h}::unit::${lang}::${unitId}`,
+  exam: (h: string, lang: string) => `${h}::exam::${lang}`,
+  extra: (h: string, lang: string, unitId: string, kind: string) => `${h}::extra::${lang}::${unitId}::${kind}`,
+};
 
-  pathway.units = (pathway.units || []).map((u: any, i: number) => {
-    const diagramRaw = u.diagram || {};
-    const nodesRaw = Array.isArray(diagramRaw.nodes) ? diagramRaw.nodes : [];
-    const edgesRaw = Array.isArray(diagramRaw.edges) ? diagramRaw.edges : [];
-    return {
-      id: String(u.id || `u${i + 1}`),
-      number: Number.isFinite(u.number) ? u.number : i + 1,
-      title: String(u.title || `Unit ${i + 1}`),
-      subtitle: String(u.subtitle || ""),
-      summary: String(u.summary || ""),
-      keyPoints: Array.isArray(u.keyPoints) ? u.keyPoints.map(String) : [],
-      definitions: Array.isArray(u.definitions)
-        ? u.definitions.map((d: any) => ({
-            term: String(d.term || ""),
-            definition: String(d.definition || ""),
-            easy: String(d.easy || ""),
-            analogy: String(d.analogy || ""),
-          }))
-        : [],
-      examples: Array.isArray(u.examples)
-        ? u.examples.map((ex: any) => ({
-            title: String(ex.title || "Example"),
-            body: String(ex.body || ""),
-          }))
-        : [],
-      formula: String(u.formula || ""),
-      tools: Array.isArray(u.tools) ? u.tools.map(String) : [],
-      diagram:
-        nodesRaw.length > 0
-          ? {
-              type: String(diagramRaw.type || "flow"),
-              title: String(diagramRaw.title || u.title || "Diagram"),
-              nodes: nodesRaw.map((n: any, ni: number) => ({
-                id: String(n.id || `n${ni + 1}`),
-                label: String(n.label || ""),
-                sub: String(n.sub || ""),
-              })),
-              edges: edgesRaw.map((e: any) => ({
-                from: String(e.from || ""),
-                to: String(e.to || ""),
-                label: String(e.label || ""),
-              })),
-            }
-          : undefined,
-      quiz:
-        Array.isArray(u.quiz) && u.quiz.length > 0
-          ? u.quiz.map(mapQuiz)
-          : [
-              {
-                question: "Did you understand this unit?",
-                options: ["Yes", "Not yet"],
-                correctIndex: 0,
-                feedback: "Review the unit summary.",
-              },
-            ],
-      deep: String(u.deep || ""),
-    };
+async function cacheGet(supabase: any, topicHash: string): Promise<any | null> {
+  const { data } = await supabase
+    .from("ai_knowledge_base")
+    .select("ai_response")
+    .eq("topic_hash", topicHash)
+    .maybeSingle();
+  if (!data?.ai_response) return null;
+  try { return JSON.parse(data.ai_response); } catch { return null; }
+}
+
+async function cacheSet(supabase: any, user: any, topicHash: string, payload: any, originalQuestion: string) {
+  await supabase.from("ai_knowledge_base").insert({
+    institution: "shared",
+    faculty: String(user.user_metadata?.faculty || "General"),
+    academic_year: String(user.user_metadata?.academic_year || "Year 1"),
+    topic_hash: topicHash,
+    original_question: originalQuestion,
+    ai_response: JSON.stringify(payload),
   });
-
-  const feRaw = pathway.finalExam || pathway.finalTest || pathway.final_exam || {};
-  pathway.finalExam = {
-    title: String(feRaw.title || "Final exam"),
-    description: String(feRaw.description || "Covers all units"),
-    mcqs: Array.isArray(feRaw.mcqs) ? feRaw.mcqs.map(mapQuiz) : [],
-    typed: Array.isArray(feRaw.typed)
-      ? feRaw.typed.map((q: any) => ({
-          question: String(q.question || ""),
-          answer: String(q.answer || ""),
-        }))
-      : [],
-  };
-  pathway.finalTest = pathway.finalExam;
-  return pathway;
 }
 
-function buildPathwayPrompt(langWord: string, minUnits: number, maxUnits: number, sourceText: string): string {
-  return `You are a university lecturer in Rwanda designing a school-like Vibe Learning course from the source document below.
-The app sidebar shows REAL UNITS / CHAPTERS exactly like the notes (e.g. "Unit 1: Entering Text and Numbers").
-Each unit is a full school chapter. Do NOT collapse the whole document into one unit.
+/* PHASE 1 — OUTLINE ONLY */
 
-Write in ${langWord}. University level. Real content from the document.
+function buildOutlinePrompt(langWord: string, minUnits: number, maxUnits: number, sourceText: string): string {
+  return `You are a strict JSON API. You output ONLY one JSON object — no prose, no markdown, no code fences.
 
-Return STRICT JSON ONLY:
+LANGUAGE: ${langWord}.
+
+${PLAIN_ENGLISH_RULES}
+
+${JSON_ONLY_RULE}
+
+SCHEMA:
 {
-  "topic": "Subject area",
-  "title": "Course title",
+  "topic": "string",
+  "title": "string",
   "estimatedMinutes": 15,
   "units": [
-    {
-      "id": "u1",
-      "number": 1,
-      "title": "Unit title",
-      "subtitle": "What the student can do after this unit",
-      "summary": "5–8 sentence full unit summary covering ALL unit content",
-      "keyPoints": ["4–7 key points"],
-      "definitions": [
-        { "term": "...", "definition": "...", "easy": "...", "analogy": "..." }
-      ],
-      "examples": [{ "title": "...", "body": "..." }],
-      "formula": "optional",
-      "tools": ["optional"],
-      "diagram": { "type": "flow", "title": "...", "nodes": [{"id":"n1","label":"...","sub":"..."}], "edges": [{"from":"n1","to":"n2","label":"..."}] },
-      "quiz": [{ "question": "...", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "..." }],
-      "deep": "8–12 sentence lecture notes"
-    }
-  ],
-  "finalExam": {
-    "title": "Final exam",
-    "description": "Covers all units",
-    "mcqs": [{ "question": "...", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "..." }],
-    "typed": [{ "question": "...", "answer": "..." }]
-  }
+    { "id": "u1", "number": 1, "title": "Short unit title from the document", "description": "One short sentence: what this unit is about." }
+  ]
 }
 
-RULES:
-- Units: ${minUnits} to ${maxUnits} distinct real units matching the document structure.
-- Each unit: summary (full), keyPoints (4–7), definitions (2–4), examples (1–3), quiz (3 MCQs), deep (8–12 sentences).
-- Final exam: 6–8 MCQs + 3 typed.
-- No markdown.
+HARD RULES:
+- units: ${minUnits} to ${maxUnits} distinct units matching the real sections of SOURCE.
+- Title: short (max 10 words), plain English.
+- Description: one sentence, plain English, max 20 words.
+- Do NOT write summaries, quizzes, or definitions here. Only the outline.
+- Do NOT invent sections. Use the document's real structure.
+- No "Welcome to…". No markdown. No code fences.
 
-SOURCE DOCUMENT:
+SOURCE:
 ${sourceText}`;
 }
 
-/* ============================================================
-   VIBE LEARNING PATHWAY — v8 (school-like real units + final exam)
-   Cached once per class+language+doc. Everyone else reads cache.
-   ============================================================ */
 router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
@@ -274,7 +233,6 @@ router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Respo
         sourceText = doc.extracted_text || "";
       }
     }
-
     if (!sourceText && !goal) {
       const { data: docs } = await supabase
         .from("documents")
@@ -287,244 +245,599 @@ router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Respo
         sourceText = docs[0].extracted_text || "";
       }
     }
-
     if (!sourceText && goal) {
       title = goal;
-      sourceText = `Topic: ${goal}. Produce a school-like course with real units, definitions, examples, diagrams, a unit quiz per unit, and a final exam.`;
+      sourceText = `Topic: ${goal}. Produce a school-like course outline with real units, each unit briefly described.`;
     }
-
     if (!sourceText) {
       return res.status(400).json({ success: false, message: "Upload a document or type a topic." });
     }
 
     const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
-    const pathwayHash = pathwayHashFor(gk, language, goal, sourceText);
+    const h = docHashFor(gk, language, goal, sourceText);
+    const outlineKey = KEY.outline(h, language);
 
-    // ---- Cache lookup (shared summary) ----
-    const { data: cached } = await supabase
-      .from("ai_knowledge_base")
-      .select("ai_response")
-      .eq("topic_hash", pathwayHash)
-      .maybeSingle();
-
-    if (cached?.ai_response) {
-      try {
-        const parsed = JSON.parse(cached.ai_response);
-        if (parsed && Array.isArray(parsed.units) && parsed.units.length >= 1) {
-          return res.json({ success: true, lesson: parsed, cached: true, shared: true });
-        }
-      } catch { /* corrupt cache — regenerate */ }
+    const cached = await cacheGet(supabase, outlineKey);
+    if (cached && Array.isArray(cached.units) && cached.units.length > 0) {
+      return res.json({ success: true, lesson: cached, cached: true, shared: true, hash: h, language });
     }
 
-    // ---- AI call (first time for this doc+lang+class) ----
     const docLength = sourceText.length;
-    const sliceLimit = docLength > 12000 ? 9000 : 7000;
-    const minUnits = docLength > 12000 ? 6 : docLength > 4000 ? 4 : 3;
-    const maxUnits = docLength > 12000 ? 10 : docLength > 4000 ? 7 : 5;
+    const minUnits = docLength > 12000 ? 8 : docLength > 4000 ? 5 : 3;
+    const maxUnits = docLength > 12000 ? 12 : docLength > 4000 ? 9 : 6;
 
-    const prompt = buildPathwayPrompt(langWord, minUnits, maxUnits, sourceText.slice(0, sliceLimit));
+    const prompt = buildOutlinePrompt(langWord, minUnits, maxUnits, sourceText.slice(0, 14000));
+    const raw = await generateAIResponse("Generate outline pathway10", prompt);
 
-    let raw = await generateAIResponse("Generate school-like vibe pathway v8", prompt);
-    let pathway: any;
-    try {
-      pathway = safeParseJson(raw);
-    } catch (parseErr: any) {
-      console.error("Pathway JSON parse failed:", parseErr?.message, raw?.slice?.(0, 300));
-      return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." });
+    let outline: any;
+    try { outline = safeParseJson(raw); }
+    catch { return res.status(502).json({ success: false, message: "AI returned invalid outline JSON. Try again." }); }
+    if (!outline || !Array.isArray(outline.units) || outline.units.length === 0) {
+      return res.status(502).json({ success: false, message: "AI returned an empty outline. Try again." });
     }
 
-    // Only retry if truly empty — small prompt to avoid 429
-    if (!pathway || !Array.isArray(pathway.units) || pathway.units.length === 0) {
-      const shortRetry = `You are a university lecturer. Return STRICT JSON only, same schema, with at least ${minUnits} units.
-SOURCE (shortened):
-${sourceText.slice(0, 2500)}`;
-      raw = await generateAIResponse("Generate school-like vibe pathway v8 (retry)", shortRetry);
-      try {
-        pathway = safeParseJson(raw);
-      } catch {
-        return res.status(502).json({ success: false, message: "AI returned invalid JSON after retry. Try again." });
-      }
-    }
+    outline.topic = String(outline.topic || title);
+    outline.title = String(outline.title || title);
+    outline.estimatedMinutes = Number(outline.estimatedMinutes) || Math.max(8, outline.units.length * 3);
+    outline.units = outline.units.map((u: any, i: number) => ({
+      id: String(u.id || `u${i + 1}`),
+      number: Number.isFinite(u.number) ? u.number : i + 1,
+      title: summaryClean(u.title || `Unit ${i + 1}`, 12),
+      description: summaryClean(u.description || u.subtitle || "", 26),
+    }));
 
-    if (!pathway || !Array.isArray(pathway.units) || pathway.units.length === 0) {
-      return res.status(502).json({ success: false, message: "AI returned an empty pathway. Try again." });
-    }
+    await cacheSet(supabase, user, outlineKey, outline, `Outline pathway10 (${language}): ${title}`);
 
-    pathway = normalizePathway(pathway, title);
-
-    // ---- Save canonical shared summary ----
-    await supabase.from("ai_knowledge_base").insert({
-      institution: "shared",
-      faculty: String(user.user_metadata?.faculty || "General"),
-      academic_year: String(user.user_metadata?.academic_year || "Year 1"),
-      topic_hash: pathwayHash,
-      original_question: "Pathway v8 (" + language + "): " + title,
-      ai_response: JSON.stringify(pathway),
-    });
-
-    res.json({ success: true, lesson: pathway, cached: false, shared: false });
+    res.json({ success: true, lesson: outline, cached: false, shared: false, hash: h, language });
   } catch (error: any) {
-    console.error("Generate pathway error:", error?.message || error);
-    res.status(500).json({ success: false, message: "Could not generate pathway." });
+    console.error("Outline error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not generate outline." });
   }
 });
 
-/* ============================================================
-   REGENERATE PATHWAY — explicit, teacher-triggered only
-   Deletes the cached shared row, generates fresh, saves new one.
-   ============================================================ */
-router.post("/ai/regenerate-pathway", requireAuth, async (req: Request, res: Response) => {
+/* PHASE 2 — ONE FULL UNIT */
+
+function buildUnitPrompt(langWord: string, courseTitle: string, unitTitle: string, unitDesc: string, sourceSlice: string): string {
+  return `You are a strict JSON API. Output ONLY one JSON object — no prose, no markdown, no code fences.
+
+LANGUAGE: ${langWord}.
+
+${PLAIN_ENGLISH_RULES}
+
+${JSON_ONLY_RULE}
+
+COURSE: ${courseTitle}
+UNIT: ${unitTitle}
+WHAT THIS UNIT IS ABOUT: ${unitDesc}
+
+SCHEMA:
+{
+  "summary": "5–7 short sentences covering ALL of this unit's content from the source.",
+  "keyPoints": ["4–6 short points, each one exam-worthy fact."],
+  "definitions": [{ "term": "…", "definition": "one line", "easy": "even simpler", "analogy": "everyday comparison" }],
+  "examples": [{ "title": "Short title", "body": "one concrete example from the source" }],
+  "formula": "optional string",
+  "tools": ["optional tool names"],
+  "diagram": { "type": "flow|architecture|steps|hierarchy", "title": "…", "nodes": [{ "id": "n1", "label": "…", "sub": "…" }], "edges": [{ "from": "n1", "to": "n2", "label": "…" }] },
+  "microDrill": [{ "question": "very short rapid-fire MCQ", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "one line" }],
+  "quiz": [{ "question": "unit-level MCQ", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "one line" }],
+  "deep": "8–12 short sentences deeper explanation"
+}
+
+HARD RULES:
+- summary: 5–7 short sentences, ≤ 120 words, covers ALL content of this unit from SOURCE.
+- keyPoints: 4–6 bullets, each ≤ 18 words.
+- definitions: 2–4 terms.
+- examples: 1–2 concrete from SOURCE.
+- microDrill: exactly 3 very short MCQs.
+- quiz: exactly 3 MCQs.
+- deep: 8–12 short sentences (≤ 180 words).
+- diagram: only if the unit has clear steps or structure. Else null.
+- Use ONLY facts from SOURCE.
+- No "Welcome to…". No markdown. No code fences.
+
+SOURCE (this unit's slice):
+${sourceSlice}`;
+}
+
+function normalizeUnit(raw: any): any {
+  const u: any = {};
+  u.summary = summaryClean(raw?.summary || "", 130);
+  u.keyPoints = (Array.isArray(raw?.keyPoints) ? raw.keyPoints : []).slice(0, 7).map((x: any) => summaryClean(x, 22));
+  u.definitions = (Array.isArray(raw?.definitions) ? raw.definitions : []).slice(0, 5).map((d: any) => ({
+    term: summaryClean(d?.term || "", 10),
+    definition: summaryClean(d?.definition || "", 30),
+    easy: summaryClean(d?.easy || "", 20),
+    analogy: summaryClean(d?.analogy || "", 26),
+  }));
+  u.examples = (Array.isArray(raw?.examples) ? raw.examples : []).slice(0, 4).map((ex: any) => ({
+    title: summaryClean(ex?.title || "Example", 10),
+    body: summaryClean(ex?.body || "", 55),
+  }));
+  u.formula = summaryClean(raw?.formula || "", 40);
+  u.tools = Array.isArray(raw?.tools) ? raw.tools.slice(0, 8).map(String) : [];
+  u.diagram = raw?.diagram && Array.isArray(raw.diagram.nodes) && raw.diagram.nodes.length > 0
+    ? {
+        type: String(raw.diagram.type || "flow"),
+        title: summaryClean(raw.diagram.title || "", 16),
+        nodes: raw.diagram.nodes.slice(0, 8).map((n: any, i: number) => ({
+          id: String(n.id || `n${i + 1}`),
+          label: summaryClean(n.label || "", 12),
+          sub: summaryClean(n.sub || "", 16),
+        })),
+        edges: (Array.isArray(raw.diagram.edges) ? raw.diagram.edges : []).slice(0, 10).map((e: any) => ({
+          from: String(e.from || ""),
+          to: String(e.to || ""),
+          label: summaryClean(e.label || "", 10),
+        })),
+      }
+    : null;
+  u.microDrill = (Array.isArray(raw?.microDrill) ? raw.microDrill : []).slice(0, 3).map(mapQuiz);
+  u.quiz = (Array.isArray(raw?.quiz) ? raw.quiz : []).slice(0, 4).map(mapQuiz);
+  u.deep = summaryClean(raw?.deep || "", 200);
+  u.extras = { explainSimple: null, hints: [], extraExamples: [], extraQuizzes: [], extraDiagrams: [], extraDeep: [], analogies: {} };
+  return u;
+}
+
+router.post("/ai/generate-unit", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     const gk = groupKey(user);
 
     const documentId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
-    const courseId = typeof req.body?.courseId === "string" ? req.body.courseId : null;
     const language = typeof req.body?.language === "string" ? req.body.language : "EN";
     const goal = readText(req.body?.goal || req.body?.topic, 150);
+    const hashFromClient = readText(req.body?.hash, 64);
+    const unitId = readText(req.body?.unitId, 16);
+    const unitTitle = readText(req.body?.unitTitle, 120);
+    const unitDesc = readText(req.body?.unitDescription, 300);
+    const courseTitle = readText(req.body?.courseTitle, 160);
+
+    if (!unitId || !unitTitle) {
+      return res.status(400).json({ success: false, message: "unitId and unitTitle required." });
+    }
 
     let sourceText = "";
-    let title = goal || "Vibe Learning";
+    if (documentId) {
+      const { data: doc } = await supabase.from("documents").select("extracted_text").eq("id", documentId).maybeSingle();
+      sourceText = doc?.extracted_text || "";
+    }
+    if (!sourceText && goal) sourceText = `Topic: ${goal}. Unit: ${unitTitle}. ${unitDesc}`;
+    if (!sourceText) return res.status(400).json({ success: false, message: "No source available." });
 
-    if (documentId || courseId) {
-      const id = documentId || courseId;
-      const { data: doc } = await supabase
-        .from("documents")
-        .select("file_name, ai_course_title, extracted_text")
-        .eq("id", id)
-        .maybeSingle();
-      if (doc) {
-        title = (doc as any).ai_course_title || doc.file_name || title;
-        sourceText = doc.extracted_text || "";
-      }
+    const h = hashFromClient || docHashFor(gk, language, goal, sourceText);
+    const unitKey = KEY.unit(h, language, unitId);
+
+    const cached = await cacheGet(supabase, unitKey);
+    if (cached && cached.summary) {
+      return res.json({ success: true, unit: cached, cached: true, shared: true });
     }
-    if (!sourceText && goal) {
-      title = goal;
-      sourceText = `Topic: ${goal}. Produce a school-like course with real units, definitions, examples, diagrams, a unit quiz per unit, and a final exam.`;
-    }
-    if (!sourceText) {
-      return res.status(400).json({ success: false, message: "Upload a document or type a topic." });
-    }
+
+    const lower = sourceText.toLowerCase();
+    const needle = unitTitle.toLowerCase().slice(0, 30);
+    const idx = needle ? lower.indexOf(needle) : -1;
+    const start = idx > 0 ? Math.max(0, idx - 1500) : 0;
+    const slice = sourceText.slice(start, start + 5000);
 
     const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
-    const pathwayHash = pathwayHashFor(gk, language, goal, sourceText);
+    const prompt = buildUnitPrompt(langWord, courseTitle || "Vibe Learning", unitTitle, unitDesc, slice);
 
-    // Delete old cached row
-    await supabase.from("ai_knowledge_base").delete().eq("topic_hash", pathwayHash);
-
-    const docLength = sourceText.length;
-    const sliceLimit = docLength > 12000 ? 9000 : 7000;
-    const minUnits = docLength > 12000 ? 6 : docLength > 4000 ? 4 : 3;
-    const maxUnits = docLength > 12000 ? 10 : docLength > 4000 ? 7 : 5;
-
-    const prompt = buildPathwayPrompt(langWord, minUnits, maxUnits, sourceText.slice(0, sliceLimit));
-
-    const raw = await generateAIResponse("Regenerate school-like vibe pathway v8", prompt);
-    let pathway: any;
-    try {
-      pathway = safeParseJson(raw);
-    } catch (parseErr: any) {
-      console.error("Regenerate pathway JSON parse failed:", parseErr?.message);
-      return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." });
+    const raw = await generateAIResponse("Generate unit pathway10", prompt);
+    let parsed: any;
+    try { parsed = safeParseJson(raw); }
+    catch { return res.status(502).json({ success: false, message: "AI returned invalid unit JSON. Try again." }); }
+    if (!parsed || !parsed.summary) {
+      return res.status(502).json({ success: false, message: "AI returned an empty unit. Try again." });
     }
 
-    if (!pathway || !Array.isArray(pathway.units) || pathway.units.length === 0) {
-      return res.status(502).json({ success: false, message: "AI returned an empty pathway. Try again." });
-    }
+    const unit = normalizeUnit(parsed);
+    await cacheSet(supabase, user, unitKey, unit, `Unit pathway10 (${language}): ${courseTitle} / ${unitTitle}`);
 
-    pathway = normalizePathway(pathway, title);
-
-    await supabase.from("ai_knowledge_base").insert({
-      institution: "shared",
-      faculty: String(user.user_metadata?.faculty || "General"),
-      academic_year: String(user.user_metadata?.academic_year || "Year 1"),
-      topic_hash: pathwayHash,
-      original_question: "Pathway v8 regenerated (" + language + "): " + title,
-      ai_response: JSON.stringify(pathway),
-    });
-
-    res.json({ success: true, lesson: pathway, regenerated: true });
+    res.json({ success: true, unit, cached: false, shared: false });
   } catch (error: any) {
-    console.error("Regenerate pathway error:", error?.message || error);
-    res.status(500).json({ success: false, message: "Could not regenerate pathway." });
+    console.error("Generate unit error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not generate unit." });
   }
 });
 
-/* ============================================================
-   DEEP-DIVE EXPANSION ENDPOINT (for a unit)
-   ============================================================ */
-router.post("/ai/expand-deep", requireAuth, async (req: Request, res: Response) => {
+/* PHASE 3 — ADD TO UNIT */
+
+function buildAddToPrompt(kind: string, langWord: string, unitTitle: string, unitSummary: string, sourceSlice: string, extraContext: string): string {
+  const base = `You are a strict JSON API. Output ONLY one JSON object — no prose, no markdown, no code fences.
+
+LANGUAGE: ${langWord}.
+
+${PLAIN_ENGLISH_RULES}
+
+${JSON_ONLY_RULE}
+
+UNIT: ${unitTitle}
+SUMMARY: ${unitSummary}
+EXTRA CONTEXT FROM USER: ${extraContext || "(none)"}
+
+SOURCE SLICE:
+${sourceSlice}
+`;
+  switch (kind) {
+    case "diagram":
+      return base + `\nTASK: produce ONE diagram for this unit.\nSCHEMA:\n{ "diagram": { "type": "flow|architecture|steps|hierarchy", "title": "…", "nodes": [{"id":"n1","label":"…","sub":"…"}], "edges": [{"from":"n1","to":"n2","label":"…"}] } }\nReturn only one JSON object.`;
+    case "test":
+      return base + `\nTASK: produce a short extra quiz for this unit.\nSCHEMA:\n{ "mcqs": [ { "question": "…", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "one line" } ] }\nReturn exactly 3 MCQs. Return only one JSON object.`;
+    case "example":
+      return base + `\nTASK: produce ONE more concrete example for this unit.\nSCHEMA:\n{ "example": { "title": "short title", "body": "one concrete example from the source" } }\nReturn only one JSON object.`;
+    case "hint":
+      return base + `\nTASK: produce ONE short hint.\nSCHEMA:\n{ "hint": "2–3 short sentences. Encourage. No answer, just the way in." }\nReturn only one JSON object.`;
+    case "explain-simple":
+      return base + `\nTASK: rewrite the whole unit summary in the simplest possible words.\nSCHEMA:\n{ "explainSimple": "4–6 very short sentences." }\nReturn only one JSON object.`;
+    case "analogy":
+      return base + `\nTASK: produce ONE real-life analogy for this unit's main idea.\nSCHEMA:\n{ "analogy": "One sentence: 'It's like…'" }\nReturn only one JSON object.`;
+    case "deep":
+      return base + `\nTASK: expand the unit into a deeper lecture.\nSCHEMA:\n{ "deep": "10–16 short sentences." }\nReturn only one JSON object.`;
+    default:
+      return base + `\nTASK: produce ONE short useful addition.\nSCHEMA:\n{ "text": "2–4 short sentences." }\nReturn only one JSON object.`;
+  }
+}
+
+router.post("/ai/add-to-unit", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     const gk = groupKey(user);
 
-    const documentId =
-      typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId)
-        ? req.body.documentId
-        : null;
+    const documentId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
+    const language = typeof req.body?.language === "string" ? req.body.language : "EN";
+    const goal = readText(req.body?.goal || req.body?.topic, 150);
+    const hashFromClient = readText(req.body?.hash, 64);
+    const unitId = readText(req.body?.unitId, 16);
+    const unitTitle = readText(req.body?.unitTitle, 120);
+    const unitSummary = readText(req.body?.unitSummary, 1500);
+    const kind = readText(req.body?.kind, 30);
+    const extraContext = readText(req.body?.extraContext, 200);
+
+    if (!unitId || !kind) return res.status(400).json({ success: false, message: "unitId and kind are required." });
+
+    let sourceText = "";
+    if (documentId) {
+      const { data: doc } = await supabase.from("documents").select("extracted_text").eq("id", documentId).maybeSingle();
+      sourceText = doc?.extracted_text || "";
+    }
+    if (!sourceText && goal) sourceText = `Topic: ${goal}. Unit: ${unitTitle}`;
+    if (!sourceText) return res.status(400).json({ success: false, message: "No source available." });
+
+    const h = hashFromClient || docHashFor(gk, language, goal, sourceText);
+    const extraKey = KEY.extra(h, language, unitId, kind);
+
+    const cached = await cacheGet(supabase, extraKey);
+    if (cached) return res.json({ success: true, kind, result: cached, cached: true, shared: true });
+
+    const lower = sourceText.toLowerCase();
+    const needle = unitTitle.toLowerCase().slice(0, 30);
+    const idx = needle ? lower.indexOf(needle) : -1;
+    const start = idx > 0 ? Math.max(0, idx - 1200) : 0;
+    const slice = sourceText.slice(start, start + 3500);
+
+    const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
+    const prompt = buildAddToPrompt(kind, langWord, unitTitle, unitSummary, slice, extraContext);
+
+    const raw = await generateAIResponse(`Add ${kind} to unit pathway10`, prompt);
+    let parsed: any;
+    try { parsed = safeParseJson(raw); }
+    catch { return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." }); }
+
+    await cacheSet(supabase, user, extraKey, parsed, `Extra ${kind} (${language}): ${unitTitle}`);
+    res.json({ success: true, kind, result: parsed, cached: false, shared: false });
+  } catch (error: any) {
+    console.error("Add to unit error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not add to unit." });
+  }
+});
+
+/* ADD A UNIT TO THE OUTLINE */
+
+router.post("/ai/add-unit", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const language = typeof req.body?.language === "string" ? req.body.language : "EN";
+    const prompt = readText(req.body?.prompt, 200);
+    const existingTitles = Array.isArray(req.body?.existingTitles)
+      ? req.body.existingTitles.slice(0, 20).map((x: any) => readText(x, 80))
+      : [];
     const courseTitle = readText(req.body?.courseTitle, 160);
-    const unitIndex = Number.isFinite(req.body?.unitIndex)
-      ? Number(req.body.unitIndex)
-      : Number.isFinite(req.body?.chapterIndex)
-        ? Number(req.body.chapterIndex)
-        : 0;
-    const unit = req.body?.unit || req.body?.chapter || {};
-    const lang = readText(req.body?.lang, 4) || "EN";
-    const langWord = lang === "RW" ? "Kinyarwanda" : lang === "FR" ? "French" : "English";
 
-    const cacheKey = hashText(
-      gk + "::deep8::" + lang + "::" + courseTitle + "::" + unitIndex + "::" + String(unit.title || "")
-    );
+    if (!prompt) return res.status(400).json({ success: false, message: "prompt is required." });
 
-    const { data: cached } = await supabase
-      .from("ai_knowledge_base")
-      .select("ai_response")
-      .eq("topic_hash", cacheKey)
-      .maybeSingle();
+    const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
+    const existing = existingTitles.join(" | ") || "(none)";
+
+    const p = `You are a strict JSON API. Output ONLY one JSON object — no prose, no markdown.
+
+LANGUAGE: ${langWord}.
+
+${PLAIN_ENGLISH_RULES}
+
+${JSON_ONLY_RULE}
+
+COURSE: ${courseTitle}
+EXISTING UNIT TITLES (do not duplicate): ${existing}
+USER WANTS TO ADD: ${prompt}
+
+SCHEMA:
+{ "title": "short title (max 10 words)", "description": "one sentence: what this unit covers (max 20 words)" }
+
+Return only one JSON object.`;
+
+    const raw = await generateAIResponse("Add unit to outline pathway10", p);
+    let parsed: any;
+    try { parsed = safeParseJson(raw); }
+    catch { return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." }); }
+    if (!parsed?.title) return res.status(502).json({ success: false, message: "AI returned an empty unit. Try again." });
+
+    res.json({
+      success: true,
+      unit: {
+        title: summaryClean(parsed.title, 12),
+        description: summaryClean(parsed.description || "", 26),
+      },
+    });
+  } catch (error: any) {
+    console.error("Add unit error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not add unit." });
+  }
+});
+
+/* PHASE 4 — FINAL EXAM */
+
+function buildExamPrompt(langWord: string, courseTitle: string, unitTitles: string[], unitSummaries: string[]): string {
+  const lines = unitTitles.map((t, i) => `${i + 1}. ${t}\n   ${unitSummaries[i] || ""}`).join("\n");
+  return `You are a strict JSON API. Output ONLY one JSON object — no prose, no markdown, no code fences.
+
+LANGUAGE: ${langWord}.
+
+${PLAIN_ENGLISH_RULES}
+
+${JSON_ONLY_RULE}
+
+COURSE: ${courseTitle}
+
+UNITS AND SUMMARIES:
+${lines}
+
+SCHEMA:
+{
+  "title": "Final exam",
+  "description": "Covers all units",
+  "mcqs": [{ "question": "…", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "one line" }],
+  "typed": [{ "question": "short written question", "answer": "short model answer" }]
+}
+
+HARD RULES:
+- 8 MCQs, 3 typed.
+- Each question from a different unit.
+- Use only facts from the summaries.
+- No "Welcome to…". No markdown. No code fences.`;
+}
+
+router.post("/ai/generate-exam", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+
+    const documentId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
+    const language = typeof req.body?.language === "string" ? req.body.language : "EN";
+    const goal = readText(req.body?.goal, 150);
+    const hashFromClient = readText(req.body?.hash, 64);
+    const courseTitle = readText(req.body?.courseTitle, 160);
+    const unitTitles = Array.isArray(req.body?.unitTitles) ? req.body.unitTitles.slice(0, 20).map((x: any) => readText(x, 120)) : [];
+    const unitSummaries = Array.isArray(req.body?.unitSummaries) ? req.body.unitSummaries.slice(0, 20).map((x: any) => readText(x, 600)) : [];
+
+    if (unitTitles.length === 0) return res.status(400).json({ success: false, message: "unitTitles are required." });
+
+    let sourceText = "";
+    if (documentId) {
+      const { data: doc } = await supabase.from("documents").select("extracted_text").eq("id", documentId).maybeSingle();
+      sourceText = doc?.extracted_text || "";
+    }
+
+    const h = hashFromClient || docHashFor(gk, language, goal, sourceText);
+    const examKey = KEY.exam(h, language);
+
+    const cached = await cacheGet(supabase, examKey);
+    if (cached && Array.isArray(cached.mcqs) && cached.mcqs.length > 0) {
+      return res.json({ success: true, exam: cached, cached: true, shared: true });
+    }
+
+    const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
+    const prompt = buildExamPrompt(langWord, courseTitle || "Vibe Learning", unitTitles, unitSummaries);
+
+    const raw = await generateAIResponse("Generate exam pathway10", prompt);
+    let parsed: any;
+    try { parsed = safeParseJson(raw); }
+    catch { return res.status(502).json({ success: false, message: "AI returned invalid exam JSON. Try again." }); }
+
+    const exam = {
+      title: summaryClean(parsed?.title || "Final exam", 14),
+      description: summaryClean(parsed?.description || "Covers all units", 24),
+      mcqs: (Array.isArray(parsed?.mcqs) ? parsed.mcqs : []).slice(0, 10).map(mapQuiz),
+      typed: (Array.isArray(parsed?.typed) ? parsed.typed : []).slice(0, 4).map((q: any) => ({
+        question: summaryClean(q?.question || "", 40),
+        answer: summaryClean(q?.answer || "", 60),
+      })),
+    };
+
+    await cacheSet(supabase, user, examKey, exam, `Exam pathway10 (${language}): ${courseTitle}`);
+    res.json({ success: true, exam, cached: false, shared: false });
+  } catch (error: any) {
+    console.error("Generate exam error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not generate final exam." });
+  }
+});
+
+/* JONATHAN — scope dispatcher */
+
+const GREETING_RE = /^(hi|hey|hello|yo|habari|muraho|bonjour|salut|good\s+(morning|afternoon|evening))\b[\s!?.]*$/i;
+
+function greetingReply(lang: string, scope: "class" | "general"): string {
+  if (lang === "RW") {
+    return scope === "class" ? "Muraho. Ni iki dukomeze ku gice turimo?" : "Muraho. Ni iki dushobora kwiga uyu munsi?";
+  }
+  if (lang === "FR") {
+    return scope === "class" ? "Salut. On reprend le cours ?" : "Salut. Qu'est-ce qu'on révise aujourd'hui ?";
+  }
+  return scope === "class" ? "Hey. Want to continue this unit?" : "Hey. What do you want to study today?";
+}
+
+router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
+  const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
+
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+
+    const sessionContext = req.body?.sessionContext || {};
+    const scope: "class" | "general" = sessionContext.scope === "general" ? "general" : "class";
+    const sessionLang = readText(sessionContext.lang, 4) || "EN";
+    const langWord = sessionLang === "RW" ? "Kinyarwanda" : sessionLang === "FR" ? "French" : "English";
+
+    if (GREETING_RE.test(userMessage)) {
+      return res.status(200).json({ success: true, reply: greetingReply(sessionLang, scope), cached: false });
+    }
+
+    const documentId = typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId) ? req.body.documentId : null;
+    const courseTitle = readText(sessionContext.courseTitle, 160);
+    const unitIndex = Number.isFinite(sessionContext.unitIndex) ? Number(sessionContext.unitIndex) : 0;
+    const unit = sessionContext.unit || {};
+    const unitTitle = readText(unit.title, 200);
+    const unitSummary = readText(unit.summary, 1500);
+    const unitKeyPoints = Array.isArray(unit.keyPoints) ? unit.keyPoints.slice(0, 12).map((x: any) => readText(x, 300)) : [];
+    const unitDeep = readText(unit.deep, 4000);
+    const hasUnitContext = !!unitTitle || !!unitSummary || unitKeyPoints.length > 0 || !!unitDeep || !!documentId;
+
+    if (scope === "class" && !hasUnitContext) {
+      const reply =
+        sessionLang === "RW"
+          ? "Nta somo urimo. Fungura isomo muri My Class, cyangwa mbwira ikiganiro ushaka kwiga."
+          : sessionLang === "FR"
+            ? "Aucun cours ouvert. Ouvre My Class, ou dis-moi un sujet à réviser."
+            : "No class is open yet. Open a course from My Class, or tell me a topic to study.";
+      return res.status(200).json({ success: true, reply, cached: false });
+    }
+
+    const stepKey = hashText(courseTitle + "::" + unitIndex + "::" + unitTitle + "::" + scope);
+    const questionHash = crypto.createHash("md5").update(gk + "::chat12::" + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase()).digest("hex");
+
+    const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", questionHash).maybeSingle();
     if (cached?.ai_response) {
-      try {
-        return res.json({ success: true, ...JSON.parse(cached.ai_response), cached: true });
-      } catch {}
+      try { return res.status(200).json({ success: true, ...JSON.parse(cached.ai_response), cached: true }); }
+      catch { return res.status(200).json({ success: true, reply: cached.ai_response, cached: true }); }
     }
 
     let docContext = "";
     if (documentId) {
-      const { data: doc } = await supabase
-        .from("documents")
-        .select("extracted_text")
-        .eq("id", documentId)
-        .maybeSingle();
+      const { data: doc } = await supabase.from("documents").select("file_name, extracted_text").eq("id", documentId).maybeSingle();
       if (doc?.extracted_text) {
-        docContext = `\nDOCUMENT EXCERPT:\n${String(doc.extracted_text).slice(0, 6000)}`;
+        const text = String(doc.extracted_text);
+        const idx = unitTitle ? text.toLowerCase().indexOf(unitTitle.toLowerCase()) : -1;
+        const start = idx > 0 ? Math.max(0, idx - 1200) : 0;
+        docContext = `\nSOURCE (${doc.file_name}):\n${text.slice(start, start + 3500)}`;
       }
     }
 
-    const prompt = `You are a university lecturer in Rwanda expanding ONE unit into a full Deep Dive lecture in ${langWord}.
+    const systemPrompt =
+      scope === "general"
+        ? `You are Jonathan, a warm, smart study partner for Rwandan university students on the Home page.\n\nReply in ${langWord}.\n${PLAIN_ENGLISH_RULES}\nYou CAN: explain any topic; suggest study plans; make mini quizzes; chat kindly about stress, motivation, planning.\nREPLY LENGTH: 60–140 words. Direct first. No preamble.`
+        : `You are Jonathan, a Rwandan university lecturer teaching the current unit.\n\nReply in ${langWord}.\n${PLAIN_ENGLISH_RULES}\n\nCURRENT UNIT:\nCourse: ${courseTitle || "Vibe Learning"}\nUnit: ${unitIndex + 1}${unitTitle ? " — " + unitTitle : ""}\nSummary: ${unitSummary || "(none)"}\nKey points: ${unitKeyPoints.join("; ") || "(none)"}\nDeep notes: ${unitDeep || "(none)"}\n${docContext}\n\nGROUNDED RULES:\n- Use ONLY the unit block and source for facts.\n- If off-topic: one line marked "Not in your notes — general answer:" then 1–2 lines.\n- Personal or non-class questions: "That's outside this unit — switch to General AI on Home for that." and stop.\n\nREPLY LENGTH: 60–140 words.`;
 
-UNIT:
-Title: ${unit.title || ""}
-Summary: ${unit.summary || ""}
-Key points: ${(unit.keyPoints || []).join("; ")}
-${docContext}
+    const raw = await generateAIResponse(userMessage, systemPrompt);
+    const reply = summaryClean(raw || "", scope === "class" ? 160 : 180) || "I don't have a reliable answer for that yet.";
 
-Return STRICT JSON ONLY:
-{
-  "deep": "10–18 sentences full lecture explanation.",
-  "examples": [{ "title": "...", "body": "..." }],
-  "formula": "optional",
-  "quiz": [{ "question": "...", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "..." }]
-}
-Language: ${langWord}. No markdown. Use real content from the document.`;
+    await supabase.from("ai_knowledge_base").insert({
+      institution: String(user.user_metadata?.institution || "default_school"),
+      faculty: String(user.user_metadata?.faculty || "default_faculty"),
+      academic_year: String(user.user_metadata?.academic_year || "default_class"),
+      topic_hash: questionHash,
+      original_question: `[${scope}] ${courseTitle} / ${unitTitle}: ${userMessage}`,
+      ai_response: JSON.stringify({ reply }),
+    });
 
-    const raw = await generateAIResponse("Expand deep dive v8", prompt);
-    let payload: any;
-    try {
-      payload = safeParseJson(raw);
-    } catch {
-      payload = { deep: raw };
+    res.status(200).json({ success: true, reply, cached: false });
+  } catch (error) {
+    console.error("AI chat error:", error);
+    res.status(500).json({ success: false, message: "AI failed to respond. Try again in a moment." });
+  }
+});
+
+router.post("/ai/chat-general", requireAuth, async (req: Request, res: Response) => {
+  const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+    const lang = readText(req.body?.lang, 4) || "EN";
+    const langWord = lang === "RW" ? "Kinyarwanda" : lang === "FR" ? "French" : "English";
+
+    if (GREETING_RE.test(userMessage)) {
+      return res.status(200).json({ success: true, reply: greetingReply(lang, "general"), cached: false });
     }
+
+    const hash = crypto.createHash("md5").update(gk + "::general12::" + lang + "::" + userMessage.toLowerCase()).digest("hex");
+    const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", hash).maybeSingle();
+    if (cached?.ai_response) return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
+
+    const systemPrompt = `You are Jonathan, a warm, smart study partner for Rwandan university students (Home page).\n\nReply in ${langWord}.\n${PLAIN_ENGLISH_RULES}\nYou CAN answer general knowledge, suggest study plans, give mini quizzes, and talk kindly about stress, motivation, planning.\nREPLY LENGTH: 60–140 words. Direct first.`;
+
+    const reply = await generateAIResponse(userMessage, systemPrompt);
+    const finalReply = summaryClean(reply || "", 180) || "I couldn't produce a reliable answer.";
+
+    await supabase.from("ai_knowledge_base").insert({
+      institution: String(user.user_metadata?.institution || "default_school"),
+      faculty: String(user.user_metadata?.faculty || "default_faculty"),
+      academic_year: String(user.user_metadata?.academic_year || "default_class"),
+      topic_hash: hash,
+      original_question: "General: " + userMessage,
+      ai_response: finalReply,
+    });
+
+    res.status(200).json({ success: true, reply: finalReply, cached: false });
+  } catch (error: any) {
+    console.error("General chat error:", error);
+    res.status(500).json({ success: false, message: "AI failed to respond. Try again in a moment." });
+  }
+});
+
+router.post("/ai/expand-deep", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+    const documentId = typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId) ? req.body.documentId : null;
+    const courseTitle = readText(req.body?.courseTitle, 160);
+    const unitIndex = Number.isFinite(req.body?.unitIndex) ? Number(req.body.unitIndex) : 0;
+    const unit = req.body?.unit || {};
+    const lang = readText(req.body?.lang, 4) || "EN";
+    const langWord = lang === "RW" ? "Kinyarwanda" : lang === "FR" ? "French" : "English";
+
+    const cacheKey = hashText(gk + "::deep10::" + lang + "::" + courseTitle + "::" + unitIndex + "::" + String(unit.title || ""));
+    const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", cacheKey).maybeSingle();
+    if (cached?.ai_response) {
+      try { return res.json({ success: true, ...JSON.parse(cached.ai_response), cached: true }); } catch {}
+    }
+
+    let docContext = "";
+    if (documentId) {
+      const { data: doc } = await supabase.from("documents").select("extracted_text").eq("id", documentId).maybeSingle();
+      if (doc?.extracted_text) docContext = `\nSOURCE EXCERPT:\n${String(doc.extracted_text).slice(0, 5000)}`;
+    }
+
+    const prompt = `You are a strict JSON API.\nLANGUAGE: ${langWord}.\n${PLAIN_ENGLISH_RULES}\n${JSON_ONLY_RULE}\nSCHEMA:\n{ "deep": "10–14 short sentences", "examples": [{ "title": "…", "body": "…" }], "formula": "optional", "quiz": [{ "question": "…", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "…" }] }\nUNIT: ${unit.title || ""}\nSummary: ${unit.summary || ""}\n${docContext}`;
+
+    const raw = await generateAIResponse("Expand deep dive pathway10", prompt);
+    let payload: any;
+    try { payload = safeParseJson(raw); } catch { payload = { deep: raw }; }
+    if (payload?.deep) payload.deep = summaryClean(payload.deep, 220);
 
     await supabase.from("ai_knowledge_base").insert({
       institution: String(user.user_metadata?.institution || "default_school"),
@@ -542,254 +855,40 @@ Language: ${langWord}. No markdown. Use real content from the document.`;
   }
 });
 
-/* ============================================================
-   CLASS-LOCKED JONATHAN
-   ============================================================ */
-router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
-  const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
-  if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
-
-  try {
-    const supabase = res.locals.supabase;
-    const user = res.locals.user;
-    const gk = groupKey(user);
-
-    const documentId =
-      typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId)
-        ? req.body.documentId
-        : null;
-
-    const sessionContext = req.body?.sessionContext || {};
-    const courseTitle = readText(sessionContext.courseTitle, 160);
-    const unitIndex = Number.isFinite(sessionContext.unitIndex)
-      ? Number(sessionContext.unitIndex)
-      : Number.isFinite(sessionContext.chapterIndex)
-        ? Number(sessionContext.chapterIndex)
-        : 0;
-    const unit = sessionContext.unit || sessionContext.chapter || {};
-    const unitTitle = readText(unit.title, 200);
-    const unitSummary = readText(unit.summary, 1500);
-    const unitKeyPoints = Array.isArray(unit.keyPoints)
-      ? unit.keyPoints.slice(0, 12).map((x: any) => readText(x, 300))
-      : [];
-    const unitDeep = readText(unit.deep, 4000);
-    const sessionLang = readText(sessionContext.lang, 4) || "EN";
-    const langWord =
-      sessionLang === "RW" ? "Kinyarwanda" : sessionLang === "FR" ? "French" : "English";
-
-    const stepKey = hashText(courseTitle + "::" + unitIndex + "::" + unitTitle);
-    const questionHash = crypto
-      .createHash("md5")
-      .update(gk + "::chat8::" + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase())
-      .digest("hex");
-
-    const { data: cached } = await supabase
-      .from("ai_knowledge_base")
-      .select("ai_response")
-      .eq("topic_hash", questionHash)
-      .maybeSingle();
-
-    if (cached?.ai_response) {
-      try {
-        return res.status(200).json({ success: true, ...JSON.parse(cached.ai_response), cached: true });
-      } catch {
-        return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
-      }
-    }
-
-    let docContext = "";
-    if (documentId) {
-      const { data: doc } = await supabase
-        .from("documents")
-        .select("file_name, extracted_text")
-        .eq("id", documentId)
-        .maybeSingle();
-      if (doc?.extracted_text) {
-        docContext = `\nDOCUMENT EXCERPT (${doc.file_name}):\n${String(doc.extracted_text).slice(0, 5000)}`;
-      }
-    }
-
-    const unitBlock = `
-COURSE: ${courseTitle || "Vibe Learning"}
-UNIT INDEX: ${unitIndex + 1}
-UNIT TITLE: ${unitTitle || "(none)"}
-SUMMARY: ${unitSummary || "(none)"}
-KEY POINTS:
-${unitKeyPoints.map((c: string) => "- " + c).join("\n") || "(none)"}
-DEEP: ${unitDeep || "(none)"}
-`;
-
-    const systemPrompt = `You are Jonathan, an elite university-level AI lecturer for Rwandan students.
-You teach the CURRENT UNIT below. You have full authority to explain, expand, diagram, test, edit, switch, and supplement from general/internet knowledge.
-
-Reply in ${langWord}. University level, exam-ready.
-
-Return ONE of these special STRICT JSON payloads when the user requests the action:
-- Diagram: {"action":"diagram","diagram":{"type":"flow|architecture|steps|hierarchy","title":"...","nodes":[{"id":"n1","label":"...","sub":"..."}],"edges":[{"from":"n1","to":"n2","label":"..."}]}}
-- Mini test: {"action":"test","mcqs":[{"question":"...","options":["A","B","C","D"],"correctIndex":0,"feedback":"..."}]}
-- Edit current unit: {"action":"edit_chapter","patch":{"title":"...","summary":"...","keyPoints":["..."],"deep":"..."}}
-- Switch topic/course: {"action":"switch_topic","topic":"<new topic>"}
-- Otherwise: normal teaching text (not JSON).
-
-${unitBlock}
-${docContext}
-`;
-
-    const raw = await generateAIResponse(userMessage, systemPrompt);
-
-    let payload: any = null;
-    const cleaned = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
-    try {
-      const parsed = safeParseJson(cleaned);
-      if (parsed && typeof parsed === "object" && parsed.action) payload = parsed;
-    } catch {
-      payload = null;
-    }
-
-    let toCache: any;
-    if (payload?.action === "switch_topic" && payload.topic) {
-      toCache = { reply: `Switching to ${payload.topic}…`, action: "switch_topic", topic: String(payload.topic) };
-    } else if (payload?.action === "diagram") {
-      toCache = { reply: String(payload.diagram?.title || "Diagram"), action: "diagram", diagram: payload.diagram };
-    } else if (payload?.action === "test") {
-      toCache = {
-        reply: "Here is a quick test.",
-        action: "test",
-        mcqs: Array.isArray(payload.mcqs) ? payload.mcqs.map(mapQuiz) : [],
-      };
-    } else if (payload?.action === "edit_chapter" && payload.patch) {
-      toCache = { reply: "Unit updated.", action: "edit_chapter", patch: payload.patch };
-    } else {
-      toCache = { reply: String(raw || "…") };
-    }
-
-    await supabase.from("ai_knowledge_base").insert({
-      institution: String(user.user_metadata?.institution || "default_school"),
-      faculty: String(user.user_metadata?.faculty || "default_faculty"),
-      academic_year: String(user.user_metadata?.academic_year || "default_class"),
-      topic_hash: questionHash,
-      original_question: `${courseTitle} / ${unitTitle}: ${userMessage}`,
-      ai_response: JSON.stringify(toCache),
-    });
-
-    res.status(200).json({ success: true, ...toCache, cached: false });
-  } catch (error) {
-    console.error("AI chat error:", error);
-    res.status(500).json({ success: false, message: "AI failed to respond." });
-  }
-});
-
-/* ============================================================
-   GENERAL JONATHAN
-   ============================================================ */
-router.post("/ai/chat-general", requireAuth, async (req: Request, res: Response) => {
-  const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
-  if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
-  try {
-    const supabase = res.locals.supabase;
-    const user = res.locals.user;
-    const gk = groupKey(user);
-    const lang = readText(req.body?.lang, 4) || "EN";
-    const langWord = lang === "RW" ? "Kinyarwanda" : lang === "FR" ? "French" : "English";
-
-    const hash = crypto
-      .createHash("md5")
-      .update(gk + "::general::" + lang + "::" + userMessage.toLowerCase())
-      .digest("hex");
-
-    const { data: cached } = await supabase
-      .from("ai_knowledge_base")
-      .select("ai_response")
-      .eq("topic_hash", hash)
-      .maybeSingle();
-    if (cached?.ai_response) {
-      return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
-    }
-
-    const systemPrompt = `You are General Jonathan, an unrestricted AI assistant for Rwandan university students. Reply in ${langWord}. Use general academic and internet-level knowledge. Be concise, exam-oriented. No markdown code fences.`;
-    const reply = await generateAIResponse(userMessage, systemPrompt);
-
-    await supabase.from("ai_knowledge_base").insert({
-      institution: String(user.user_metadata?.institution || "default_school"),
-      faculty: String(user.user_metadata?.faculty || "default_faculty"),
-      academic_year: String(user.user_metadata?.academic_year || "default_class"),
-      topic_hash: hash,
-      original_question: "General: " + userMessage,
-      ai_response: reply,
-    });
-
-    res.status(200).json({ success: true, reply, cached: false });
-  } catch (error) {
-    console.error("General chat error:", error);
-    res.status(500).json({ success: false, message: "AI failed to respond." });
-  }
-});
-
-/* ============================================================
-   AI TEST GENERATOR (standalone)
-   ============================================================ */
 router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     const gk = groupKey(user);
-
     const docId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
     let sourceText = "";
     let testKey = "";
 
     if (docId) {
-      const { data: doc } = await supabase
-        .from("documents")
-        .select("extracted_text")
-        .eq("id", docId)
-        .maybeSingle();
-      if (doc?.extracted_text) {
-        sourceText = doc.extracted_text;
-        testKey = gk + "::test::" + hashText(sourceText);
-      }
+      const { data: doc } = await supabase.from("documents").select("extracted_text").eq("id", docId).maybeSingle();
+      if (doc?.extracted_text) { sourceText = doc.extracted_text; testKey = gk + "::test10::" + hashText(sourceText); }
     }
     if (!sourceText) {
-      const { data: docs } = await supabase
-        .from("documents")
-        .select("extracted_text")
-        .eq("processing_status", "completed")
-        .order("created_at", { ascending: false })
-        .limit(1);
-      if (!docs || docs.length === 0) {
-        return res.status(400).json({ success: false, message: "Upload a document first." });
-      }
+      const { data: docs } = await supabase.from("documents").select("extracted_text").eq("processing_status", "completed").order("created_at", { ascending: false }).limit(1);
+      if (!docs || docs.length === 0) return res.status(400).json({ success: false, message: "Upload a document first." });
       sourceText = docs[0].extracted_text || "";
-      testKey = gk + "::test::" + hashText(sourceText);
+      testKey = gk + "::test10::" + hashText(sourceText);
     }
 
     const testHash = crypto.createHash("md5").update(testKey).digest("hex");
-
-    const { data: existingTest } = await supabase
-      .from("ai_knowledge_base")
-      .select("ai_response")
-      .eq("topic_hash", testHash)
-      .maybeSingle();
+    const { data: existingTest } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", testHash).maybeSingle();
     if (existingTest) {
-      try {
-        return res.json({ success: true, test: JSON.parse(existingTest.ai_response), cached: true });
-      } catch { /* corrupt cache */ }
+      try { return res.json({ success: true, test: JSON.parse(existingTest.ai_response), cached: true }); } catch {}
     }
 
-    const prompt = `Generate a university-level test with 5 MCQs (4 options) and 2 typed questions from this text. Output STRICT JSON only:
-{"mcqs":[{"question":"...","options":["A","B","C","D"],"correctIndex":0,"feedback":"..."}],"typed":[{"question":"...","answer":"..."}]}
-Text: ${sourceText.slice(0, 6000)}`;
+    const prompt = `Generate a short test from the source below.\n${PLAIN_ENGLISH_RULES}\n${JSON_ONLY_RULE}\nSCHEMA:\n{"mcqs":[{"question":"…","options":["A","B","C","D"],"correctIndex":0,"feedback":"…"}],"typed":[{"question":"…","answer":"…"}]}\nRULES: 5 MCQs, 2 typed. Short sentences.\nSOURCE:\n${sourceText.slice(0, 6000)}`;
 
-    const rawReply = await generateAIResponse("Generate test", prompt);
+    const rawReply = await generateAIResponse("Generate test pathway10", prompt);
     const testData = safeParseJson(rawReply);
 
     await supabase.from("ai_knowledge_base").insert({
-      institution: "shared",
-      faculty: String(user.user_metadata?.faculty || "General"),
-      academic_year: String(user.user_metadata?.academic_year || "Year 1"),
-      topic_hash: testHash,
-      original_question: "Generated Test",
-      ai_response: JSON.stringify(testData),
+      institution: "shared", faculty: String(user.user_metadata?.faculty || "General"), academic_year: String(user.user_metadata?.academic_year || "Year 1"),
+      topic_hash: testHash, original_question: "Generated Test", ai_response: JSON.stringify(testData),
     });
 
     res.json({ success: true, test: testData, cached: false });
@@ -799,89 +898,43 @@ Text: ${sourceText.slice(0, 6000)}`;
   }
 });
 
-/* ============================================================
-   AI LESSON GENERATOR
-   ============================================================ */
 router.post("/ai/generate-lesson", requireAuth, async (req: Request, res: Response) => {
   try {
     const supabase = res.locals.supabase;
     const user = res.locals.user;
     const gk = groupKey(user);
-
     const lessonId = typeof req.body?.lessonId === "string" ? req.body.lessonId : null;
     const documentId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
 
     let sourceText = "";
     let title = "Course Lesson";
-
     if (lessonId) {
-      const { data: lesson } = await supabase
-        .from("lessons")
-        .select("title, content")
-        .eq("id", lessonId)
-        .maybeSingle();
-      if (lesson) {
-        title = lesson.title;
-        sourceText = lesson.content || "";
-      }
+      const { data: lesson } = await supabase.from("lessons").select("title, content").eq("id", lessonId).maybeSingle();
+      if (lesson) { title = lesson.title; sourceText = lesson.content || ""; }
     }
-
     if (!sourceText && documentId) {
-      const { data: doc } = await supabase
-        .from("documents")
-        .select("file_name, extracted_text")
-        .eq("id", documentId)
-        .maybeSingle();
-      if (doc) {
-        title = doc.file_name;
-        sourceText = doc.extracted_text || "";
-      }
+      const { data: doc } = await supabase.from("documents").select("file_name, extracted_text").eq("id", documentId).maybeSingle();
+      if (doc) { title = doc.file_name; sourceText = doc.extracted_text || ""; }
     }
-
     if (!sourceText) {
-      const { data: docs } = await supabase
-        .from("documents")
-        .select("file_name, extracted_text")
-        .eq("processing_status", "completed")
-        .order("created_at", { ascending: false })
-        .limit(1);
-      if (!docs || docs.length === 0) {
-        return res.status(400).json({ success: false, message: "Upload a document first." });
-      }
-      title = docs[0].file_name;
-      sourceText = docs[0].extracted_text || "";
+      const { data: docs } = await supabase.from("documents").select("file_name, extracted_text").eq("processing_status", "completed").order("created_at", { ascending: false }).limit(1);
+      if (!docs || docs.length === 0) return res.status(400).json({ success: false, message: "Upload a document first." });
+      title = docs[0].file_name; sourceText = docs[0].extracted_text || "";
     }
 
-    const lessonKey = gk + "::lesson2::" + hashText(sourceText);
+    const lessonKey = gk + "::lesson10::" + hashText(sourceText);
     const lessonHash = crypto.createHash("md5").update(lessonKey).digest("hex");
+    const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", lessonHash).maybeSingle();
+    if (cached) { try { return res.json({ success: true, lesson: JSON.parse(cached.ai_response), cached: true }); } catch {} }
 
-    const { data: cached } = await supabase
-      .from("ai_knowledge_base")
-      .select("ai_response")
-      .eq("topic_hash", lessonHash)
-      .maybeSingle();
-    if (cached) {
-      try {
-        return res.json({ success: true, lesson: JSON.parse(cached.ai_response), cached: true });
-      } catch { /* corrupt cache */ }
-    }
+    const prompt = `Convert this document into a short, plain-English lecture summary.\n${PLAIN_ENGLISH_RULES}\n${JSON_ONLY_RULE}\nSCHEMA:\n{"summary":"3–5 short sentences","key_points":["…"],"analogy":"optional","formula":"optional","exam_tip":"one short exam tip"}\nSOURCE:\n${sourceText.slice(0, 6000)}`;
 
-    const prompt = `Convert this document into a university-level lecture summary. Output STRICT JSON only:
-{"summary":"3–5 sentences","key_points":["..."],"analogy":"optional","formula":"optional","exam_tip":"one exam tip"}
-Text: ${sourceText.slice(0, 6000)}`;
-
-    const rawReply = await generateAIResponse("Generate vibe lesson", prompt);
+    const rawReply = await generateAIResponse("Generate vibe lesson pathway10", prompt);
     const lessonData = safeParseJson(rawReply);
-
     await supabase.from("ai_knowledge_base").insert({
-      institution: "shared",
-      faculty: String(user.user_metadata?.faculty || "General"),
-      academic_year: String(user.user_metadata?.academic_year || "Year 1"),
-      topic_hash: lessonHash,
-      original_question: "Generated Lesson: " + title,
-      ai_response: JSON.stringify(lessonData),
+      institution: "shared", faculty: String(user.user_metadata?.faculty || "General"), academic_year: String(user.user_metadata?.academic_year || "Year 1"),
+      topic_hash: lessonHash, original_question: "Generated Lesson: " + title, ai_response: JSON.stringify(lessonData),
     });
-
     res.json({ success: true, lesson: lessonData, cached: false });
   } catch (error) {
     console.error("Generate lesson error:", error);
@@ -889,146 +942,74 @@ Text: ${sourceText.slice(0, 6000)}`;
   }
 });
 
-/* ============================================================
-   UPLOAD
-   ============================================================ */
 router.post("/documents/upload", requireAuth, upload.single("file"), async (req: Request, res: Response) => {
   let uploadedPath: string | null = null;
   try {
     const file = req.file;
     const user = res.locals.user;
     const supabase = res.locals.supabase;
-
     if (!file) return res.status(400).json({ success: false, message: "No file uploaded." });
 
     const extension = file.originalname.split(".").pop()?.toLowerCase();
     const allowedExtensions = ["pdf", "docx", "txt", "pptx", "xlsx", "csv", "md"];
-    if (!allowedExtensions.includes(extension ?? "")) {
-      return res.status(400).json({ success: false, message: "Unsupported format." });
-    }
+    if (!allowedExtensions.includes(extension ?? "")) return res.status(400).json({ success: false, message: "Unsupported format." });
 
     const schoolId = String(user.user_metadata?.institution || "default_school").trim();
     const classId = String(user.user_metadata?.academic_year || "default_class").trim();
     const fileHash = crypto.createHash("md5").update(file.buffer).digest("hex");
 
-    const { data: existingDoc } = await supabase
-      .from("documents")
-      .select("id, file_name, file_path, processing_status, school_id, class_id, extracted_text")
-      .eq("file_hash", fileHash)
-      .limit(1)
-      .maybeSingle();
-
+    const { data: existingDoc } = await supabase.from("documents").select("id, file_name, file_path, processing_status, school_id, class_id, extracted_text").eq("file_hash", fileHash).limit(1).maybeSingle();
     if (existingDoc) {
       const url = await signPath(supabase, existingDoc.file_path);
-      return res.status(200).json({
-        success: true,
-        message: "File already in the shared vault.",
-        document: { ...existingDoc, url },
-        cached: true,
-      });
+      return res.status(200).json({ success: true, message: "File already in the shared vault.", document: { ...existingDoc, url }, cached: true });
     }
 
     const storedName = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${extension}`;
     const filePath = `${schoolId}/${classId}/${storedName}`;
 
-    const { error: storageError } = await supabase.storage
-      .from("documents")
-      .upload(filePath, file.buffer, { contentType: file.mimetype });
+    const { error: storageError } = await supabase.storage.from("documents").upload(filePath, file.buffer, { contentType: file.mimetype });
     if (storageError) throw storageError;
     uploadedPath = filePath;
 
-    const { data: newDoc, error: insertError } = await supabase
-      .from("documents")
-      .insert({
-        uploader_id: user.id,
-        file_name: file.originalname,
-        file_path: filePath,
-        file_hash: fileHash,
-        file_size: file.size,
-        mime_type: file.mimetype,
-        school_id: schoolId,
-        class_id: classId,
-        category: readText(req.body?.category, 50) || "Course",
-        processing_status: "pending",
-      })
-      .select()
-      .single();
-
+    const { data: newDoc, error: insertError } = await supabase.from("documents").insert({
+      uploader_id: user.id, file_name: file.originalname, file_path: filePath, file_hash: fileHash, file_size: file.size,
+      mime_type: file.mimetype, school_id: schoolId, class_id: classId, category: readText(req.body?.category, 50) || "Course", processing_status: "pending",
+    }).select().single();
     if (insertError) throw insertError;
 
     await processDocument(newDoc.id, file.buffer, file.mimetype, file.originalname);
     const url = await signPath(supabase, filePath);
-
-    res.status(201).json({
-      success: true,
-      document: { ...newDoc, url, processing_status: "completed" },
-    });
+    res.status(201).json({ success: true, document: { ...newDoc, url, processing_status: "completed" } });
   } catch (error: any) {
     if (uploadedPath) await res.locals.supabase.storage.from("documents").remove([uploadedPath]);
     res.status(500).json({ success: false, message: error?.message || "Upload failed." });
   }
 });
 
-/* ============================================================
-   LIST DOCUMENTS
-   ============================================================ */
 router.get("/documents", requireAuth, async (_req: Request, res: Response) => {
   const supabase = res.locals.supabase;
   const user = res.locals.user;
   const schoolId = String(user.user_metadata?.institution || "default_school").trim();
   const classId = String(user.user_metadata?.academic_year || "default_class").trim();
-
-  const { data } = await supabase
-    .from("documents")
-    .select("*")
-    .eq("school_id", schoolId)
-    .eq("class_id", classId)
-    .order("created_at", { ascending: false });
-
-  const documents = await Promise.all(
-    (data ?? []).map(async (doc: any) => ({ ...doc, url: await signPath(supabase, doc.file_path) }))
-  );
-
+  const { data } = await supabase.from("documents").select("*").eq("school_id", schoolId).eq("class_id", classId).order("created_at", { ascending: false });
+  const documents = await Promise.all((data ?? []).map(async (doc: any) => ({ ...doc, url: await signPath(supabase, doc.file_path) })));
   res.status(200).json({ success: true, documents });
 });
 
-/* ============================================================
-   GET ONE DOCUMENT
-   ============================================================ */
 router.get("/documents/:id", requireAuth, async (req: Request, res: Response) => {
   const supabase = res.locals.supabase;
-  const { data, error } = await supabase
-    .from("documents")
-    .select("*")
-    .eq("id", req.params.id)
-    .maybeSingle();
-
-  if (error || !data) {
-    return res.status(404).json({ success: false, message: "Document not found." });
-  }
-
+  const { data, error } = await supabase.from("documents").select("*").eq("id", req.params.id).maybeSingle();
+  if (error || !data) return res.status(404).json({ success: false, message: "Document not found." });
   const url = await signPath(supabase, data.file_path);
   res.json({ success: true, document: { ...data, url } });
 });
 
-/* ============================================================
-   DELETE DOCUMENT
-   ============================================================ */
 router.delete("/documents/:id", requireAuth, async (req: Request, res: Response) => {
   const supabase = res.locals.supabase;
-  const { data: doc } = await supabase
-    .from("documents")
-    .select("file_path, uploader_id")
-    .eq("id", req.params.id)
-    .maybeSingle();
-
-  if (!doc || doc.uploader_id !== res.locals.user.id) {
-    return res.status(403).json({ success: false });
-  }
-
+  const { data: doc } = await supabase.from("documents").select("file_path, uploader_id").eq("id", req.params.id).maybeSingle();
+  if (!doc || doc.uploader_id !== res.locals.user.id) return res.status(403).json({ success: false });
   await supabase.storage.from("documents").remove([doc.file_path]);
   await supabase.from("documents").delete().eq("id", req.params.id);
-
   res.json({ success: true });
 });
 
