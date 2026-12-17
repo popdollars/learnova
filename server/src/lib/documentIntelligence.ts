@@ -97,10 +97,156 @@ function safeParseJson(raw: string): any {
   }
 }
 
+function mapQuiz(q: any) {
+  return {
+    question: String(q?.question || ""),
+    options:
+      Array.isArray(q?.options) && q.options.length >= 2
+        ? q.options.map(String)
+        : ["Yes", "No"],
+    correctIndex: Number.isFinite(q?.correctIndex) ? q.correctIndex : 0,
+    feedback: String(q?.feedback || ""),
+  };
+}
+
+/* Canonical pathway hash — deterministic, shared per class + language + doc */
+function pathwayHashFor(gk: string, language: string, goal: string, sourceText: string): string {
+  const cacheKey = gk + "::pathway8::" + language + "::" + hashText((goal || "") + "::" + sourceText);
+  return crypto.createHash("md5").update(cacheKey).digest("hex");
+}
+
+function normalizePathway(pathway: any, title: string): any {
+  pathway.topic = String(pathway.topic || title);
+  pathway.title = String(pathway.title || title);
+  pathway.estimatedMinutes = Number(pathway.estimatedMinutes) || Math.max(8, (pathway.units?.length || 1) * 2);
+
+  pathway.units = (pathway.units || []).map((u: any, i: number) => {
+    const diagramRaw = u.diagram || {};
+    const nodesRaw = Array.isArray(diagramRaw.nodes) ? diagramRaw.nodes : [];
+    const edgesRaw = Array.isArray(diagramRaw.edges) ? diagramRaw.edges : [];
+    return {
+      id: String(u.id || `u${i + 1}`),
+      number: Number.isFinite(u.number) ? u.number : i + 1,
+      title: String(u.title || `Unit ${i + 1}`),
+      subtitle: String(u.subtitle || ""),
+      summary: String(u.summary || ""),
+      keyPoints: Array.isArray(u.keyPoints) ? u.keyPoints.map(String) : [],
+      definitions: Array.isArray(u.definitions)
+        ? u.definitions.map((d: any) => ({
+            term: String(d.term || ""),
+            definition: String(d.definition || ""),
+            easy: String(d.easy || ""),
+            analogy: String(d.analogy || ""),
+          }))
+        : [],
+      examples: Array.isArray(u.examples)
+        ? u.examples.map((ex: any) => ({
+            title: String(ex.title || "Example"),
+            body: String(ex.body || ""),
+          }))
+        : [],
+      formula: String(u.formula || ""),
+      tools: Array.isArray(u.tools) ? u.tools.map(String) : [],
+      diagram:
+        nodesRaw.length > 0
+          ? {
+              type: String(diagramRaw.type || "flow"),
+              title: String(diagramRaw.title || u.title || "Diagram"),
+              nodes: nodesRaw.map((n: any, ni: number) => ({
+                id: String(n.id || `n${ni + 1}`),
+                label: String(n.label || ""),
+                sub: String(n.sub || ""),
+              })),
+              edges: edgesRaw.map((e: any) => ({
+                from: String(e.from || ""),
+                to: String(e.to || ""),
+                label: String(e.label || ""),
+              })),
+            }
+          : undefined,
+      quiz:
+        Array.isArray(u.quiz) && u.quiz.length > 0
+          ? u.quiz.map(mapQuiz)
+          : [
+              {
+                question: "Did you understand this unit?",
+                options: ["Yes", "Not yet"],
+                correctIndex: 0,
+                feedback: "Review the unit summary.",
+              },
+            ],
+      deep: String(u.deep || ""),
+    };
+  });
+
+  const feRaw = pathway.finalExam || pathway.finalTest || pathway.final_exam || {};
+  pathway.finalExam = {
+    title: String(feRaw.title || "Final exam"),
+    description: String(feRaw.description || "Covers all units"),
+    mcqs: Array.isArray(feRaw.mcqs) ? feRaw.mcqs.map(mapQuiz) : [],
+    typed: Array.isArray(feRaw.typed)
+      ? feRaw.typed.map((q: any) => ({
+          question: String(q.question || ""),
+          answer: String(q.answer || ""),
+        }))
+      : [],
+  };
+  pathway.finalTest = pathway.finalExam;
+  return pathway;
+}
+
+function buildPathwayPrompt(langWord: string, minUnits: number, maxUnits: number, sourceText: string): string {
+  return `You are a university lecturer in Rwanda designing a school-like Vibe Learning course from the source document below.
+The app sidebar shows REAL UNITS / CHAPTERS exactly like the notes (e.g. "Unit 1: Entering Text and Numbers").
+Each unit is a full school chapter. Do NOT collapse the whole document into one unit.
+
+Write in ${langWord}. University level. Real content from the document.
+
+Return STRICT JSON ONLY:
+{
+  "topic": "Subject area",
+  "title": "Course title",
+  "estimatedMinutes": 15,
+  "units": [
+    {
+      "id": "u1",
+      "number": 1,
+      "title": "Unit title",
+      "subtitle": "What the student can do after this unit",
+      "summary": "5–8 sentence full unit summary covering ALL unit content",
+      "keyPoints": ["4–7 key points"],
+      "definitions": [
+        { "term": "...", "definition": "...", "easy": "...", "analogy": "..." }
+      ],
+      "examples": [{ "title": "...", "body": "..." }],
+      "formula": "optional",
+      "tools": ["optional"],
+      "diagram": { "type": "flow", "title": "...", "nodes": [{"id":"n1","label":"...","sub":"..."}], "edges": [{"from":"n1","to":"n2","label":"..."}] },
+      "quiz": [{ "question": "...", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "..." }],
+      "deep": "8–12 sentence lecture notes"
+    }
+  ],
+  "finalExam": {
+    "title": "Final exam",
+    "description": "Covers all units",
+    "mcqs": [{ "question": "...", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "..." }],
+    "typed": [{ "question": "...", "answer": "..." }]
+  }
+}
+
+RULES:
+- Units: ${minUnits} to ${maxUnits} distinct real units matching the document structure.
+- Each unit: summary (full), keyPoints (4–7), definitions (2–4), examples (1–3), quiz (3 MCQs), deep (8–12 sentences).
+- Final exam: 6–8 MCQs + 3 typed.
+- No markdown.
+
+SOURCE DOCUMENT:
+${sourceText}`;
+}
+
 /* ============================================================
-   VIBE LEARNING PATHWAY — university-grade, document-specific
-   10–12 chapters for dense docs, 4–6 for short docs.
-   Concept → ONE specific example → check. Deep Dive separate.
+   VIBE LEARNING PATHWAY — v8 (school-like real units + final exam)
+   Cached once per class+language+doc. Everyone else reads cache.
    ============================================================ */
 router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Response) => {
   try {
@@ -144,7 +290,7 @@ router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Respo
 
     if (!sourceText && goal) {
       title = goal;
-      sourceText = `Topic: ${goal}. Produce a university-level course with concrete examples.`;
+      sourceText = `Topic: ${goal}. Produce a school-like course with real units, definitions, examples, diagrams, a unit quiz per unit, and a final exam.`;
     }
 
     if (!sourceText) {
@@ -152,70 +298,33 @@ router.post("/ai/generate-pathway", requireAuth, async (req: Request, res: Respo
     }
 
     const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
-    const cacheKey = gk + "::pathway2::" + language + "::" + hashText((goal || "") + "::" + sourceText);
-    const pathwayHash = crypto.createHash("md5").update(cacheKey).digest("hex");
+    const pathwayHash = pathwayHashFor(gk, language, goal, sourceText);
 
+    // ---- Cache lookup (shared summary) ----
     const { data: cached } = await supabase
       .from("ai_knowledge_base")
       .select("ai_response")
       .eq("topic_hash", pathwayHash)
       .maybeSingle();
-    if (cached) {
+
+    if (cached?.ai_response) {
       try {
-        return res.json({ success: true, lesson: JSON.parse(cached.ai_response), cached: true });
-      } catch { /* regenerate */ }
-    }
-
-    const docLength = sourceText.length;
-    const chapterRange = docLength > 12000 ? "10 to 12" : docLength > 4000 ? "6 to 8" : "4 to 6";
-
-    const prompt = `You are a university lecturer in Rwanda designing a rapid-mastery Vibe Learning course from the source document below.
-A student must be able to pass a university exam on this document in ~15 minutes using your course.
-Therefore you must extract the REAL structure and REAL facts from the document. Do NOT write generic filler ("teach about odk is a topic in General"). Every sentence must be specific to this document.
-
-Write in ${langWord}. Keep the content professional, precise, university-level. Use examples that fit the document (not generic school examples). Mention Rwandan context only when it truly helps.
-
-Return STRICT JSON ONLY, no markdown, no code fences:
-{
-  "topic": "Subject area (1–3 words)",
-  "title": "Professional course title derived from the document (max 8 words)",
-  "estimatedMinutes": 15,
-  "chapters": [
-    {
-      "id": "c1",
-      "title": "Chapter title (specific to the document, max 8 words)",
-      "subtitle": "One sentence: what the student can do after this chapter",
-      "summary": "3–5 professional sentences explaining the chapter's core idea using facts from the document",
-      "concepts": ["3–6 specific bullet points from the document, not generic"],
-      "example": "ONE concrete, specific example (worked scenario / real case from the document). No label like 'Real-life' or 'Technical'.",
-      "formula": "optional: exact formula, XPath, command, or key line from the document (empty string if none)",
-      "pitfalls": ["2–4 common exam mistakes for this chapter"],
-      "check": [
-        {
-          "question": "University-level MCQ",
-          "options": ["A", "B", "C", "D"],
-          "correctIndex": 0,
-          "feedback": "Why the correct answer is right, and why distractors are wrong"
+        const parsed = JSON.parse(cached.ai_response);
+        if (parsed && Array.isArray(parsed.units) && parsed.units.length >= 1) {
+          return res.json({ success: true, lesson: parsed, cached: true, shared: true });
         }
-      ],
-      "deep": "Deep Dive paragraph(s): 6–12 sentences, full lecture explanation with the document's details, numbers, steps, or code. Used only in Deep Dive mode."
+      } catch { /* corrupt cache — regenerate */ }
     }
-  ]
-}
 
-RULES:
-- Chapters: ${chapterRange} chapters (based on document length).
-- Each chapter: 2–4 MCQs in "check" with 4 options each.
-- Use ONLY real content from the document for summaries, concepts, examples, formulas, and deep.
-- "example" is ONE specific example, placed after the concept (not labeled "real-life" or "technical").
-- No generic placeholder phrases. No markdown.
-- Keep ${langWord} clear and academic.
+    // ---- AI call (first time for this doc+lang+class) ----
+    const docLength = sourceText.length;
+    const sliceLimit = docLength > 12000 ? 9000 : 7000;
+    const minUnits = docLength > 12000 ? 6 : docLength > 4000 ? 4 : 3;
+    const maxUnits = docLength > 12000 ? 10 : docLength > 4000 ? 7 : 5;
 
-SOURCE DOCUMENT:
-${sourceText.slice(0, 14000)}`;
+    const prompt = buildPathwayPrompt(langWord, minUnits, maxUnits, sourceText.slice(0, sliceLimit));
 
-    const raw = await generateAIResponse("Generate university vibe pathway", prompt);
-
+    let raw = await generateAIResponse("Generate school-like vibe pathway v8", prompt);
     let pathway: any;
     try {
       pathway = safeParseJson(raw);
@@ -224,54 +333,36 @@ ${sourceText.slice(0, 14000)}`;
       return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." });
     }
 
-    if (!pathway || !Array.isArray(pathway.chapters) || pathway.chapters.length === 0) {
+    // Only retry if truly empty — small prompt to avoid 429
+    if (!pathway || !Array.isArray(pathway.units) || pathway.units.length === 0) {
+      const shortRetry = `You are a university lecturer. Return STRICT JSON only, same schema, with at least ${minUnits} units.
+SOURCE (shortened):
+${sourceText.slice(0, 2500)}`;
+      raw = await generateAIResponse("Generate school-like vibe pathway v8 (retry)", shortRetry);
+      try {
+        pathway = safeParseJson(raw);
+      } catch {
+        return res.status(502).json({ success: false, message: "AI returned invalid JSON after retry. Try again." });
+      }
+    }
+
+    if (!pathway || !Array.isArray(pathway.units) || pathway.units.length === 0) {
       return res.status(502).json({ success: false, message: "AI returned an empty pathway. Try again." });
     }
 
-    pathway.topic = String(pathway.topic || title);
-    pathway.title = String(pathway.title || title);
-    pathway.estimatedMinutes = Number(pathway.estimatedMinutes) || Math.max(8, pathway.chapters.length * 2);
-    pathway.chapters = pathway.chapters.map((c: any, i: number) => ({
-      id: String(c.id || `c${i + 1}`),
-      title: String(c.title || `Chapter ${i + 1}`),
-      subtitle: String(c.subtitle || ""),
-      summary: String(c.summary || ""),
-      concepts: Array.isArray(c.concepts) ? c.concepts.map(String) : [],
-      example: String(c.example || ""),
-      formula: String(c.formula || ""),
-      pitfalls: Array.isArray(c.pitfalls) ? c.pitfalls.map(String) : [],
-      check:
-        Array.isArray(c.check) && c.check.length > 0
-          ? c.check.map((q: any) => ({
-              question: String(q.question || ""),
-              options:
-                Array.isArray(q.options) && q.options.length >= 2
-                  ? q.options.map(String)
-                  : ["Yes", "No"],
-              correctIndex: Number.isFinite(q.correctIndex) ? q.correctIndex : 0,
-              feedback: String(q.feedback || ""),
-            }))
-          : [
-              {
-                question: "Did you understand this chapter?",
-                options: ["Yes", "Not yet"],
-                correctIndex: 0,
-                feedback: "Review the chapter summary.",
-              },
-            ],
-      deep: String(c.deep || ""),
-    }));
+    pathway = normalizePathway(pathway, title);
 
+    // ---- Save canonical shared summary ----
     await supabase.from("ai_knowledge_base").insert({
       institution: "shared",
       faculty: String(user.user_metadata?.faculty || "General"),
       academic_year: String(user.user_metadata?.academic_year || "Year 1"),
       topic_hash: pathwayHash,
-      original_question: "Pathway v2 (" + language + "): " + title,
+      original_question: "Pathway v8 (" + language + "): " + title,
       ai_response: JSON.stringify(pathway),
     });
 
-    res.json({ success: true, lesson: pathway, cached: false });
+    res.json({ success: true, lesson: pathway, cached: false, shared: false });
   } catch (error: any) {
     console.error("Generate pathway error:", error?.message || error);
     res.status(500).json({ success: false, message: "Could not generate pathway." });
@@ -279,15 +370,180 @@ ${sourceText.slice(0, 14000)}`;
 });
 
 /* ============================================================
-   CLASS-LOCKED JONATHAN (full authority over the class)
-   - locked to current course/chapter, but can:
-     * explain, simplify, expand
-     * give a diagram  -> { type, nodes }
-     * give a test      -> { mcqs }
-     * edit a chapter   -> { patch }
-     * switch topic    -> SWITCH_TOPIC: <topic>
-     * pull external knowledge / internet when notes are missing
-     * respect Rwandan curriculum context
+   REGENERATE PATHWAY — explicit, teacher-triggered only
+   Deletes the cached shared row, generates fresh, saves new one.
+   ============================================================ */
+router.post("/ai/regenerate-pathway", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+
+    const documentId = typeof req.body?.documentId === "string" ? req.body.documentId : null;
+    const courseId = typeof req.body?.courseId === "string" ? req.body.courseId : null;
+    const language = typeof req.body?.language === "string" ? req.body.language : "EN";
+    const goal = readText(req.body?.goal || req.body?.topic, 150);
+
+    let sourceText = "";
+    let title = goal || "Vibe Learning";
+
+    if (documentId || courseId) {
+      const id = documentId || courseId;
+      const { data: doc } = await supabase
+        .from("documents")
+        .select("file_name, ai_course_title, extracted_text")
+        .eq("id", id)
+        .maybeSingle();
+      if (doc) {
+        title = (doc as any).ai_course_title || doc.file_name || title;
+        sourceText = doc.extracted_text || "";
+      }
+    }
+    if (!sourceText && goal) {
+      title = goal;
+      sourceText = `Topic: ${goal}. Produce a school-like course with real units, definitions, examples, diagrams, a unit quiz per unit, and a final exam.`;
+    }
+    if (!sourceText) {
+      return res.status(400).json({ success: false, message: "Upload a document or type a topic." });
+    }
+
+    const langWord = language === "RW" ? "Kinyarwanda" : language === "FR" ? "French" : "English";
+    const pathwayHash = pathwayHashFor(gk, language, goal, sourceText);
+
+    // Delete old cached row
+    await supabase.from("ai_knowledge_base").delete().eq("topic_hash", pathwayHash);
+
+    const docLength = sourceText.length;
+    const sliceLimit = docLength > 12000 ? 9000 : 7000;
+    const minUnits = docLength > 12000 ? 6 : docLength > 4000 ? 4 : 3;
+    const maxUnits = docLength > 12000 ? 10 : docLength > 4000 ? 7 : 5;
+
+    const prompt = buildPathwayPrompt(langWord, minUnits, maxUnits, sourceText.slice(0, sliceLimit));
+
+    const raw = await generateAIResponse("Regenerate school-like vibe pathway v8", prompt);
+    let pathway: any;
+    try {
+      pathway = safeParseJson(raw);
+    } catch (parseErr: any) {
+      console.error("Regenerate pathway JSON parse failed:", parseErr?.message);
+      return res.status(502).json({ success: false, message: "AI returned invalid JSON. Try again." });
+    }
+
+    if (!pathway || !Array.isArray(pathway.units) || pathway.units.length === 0) {
+      return res.status(502).json({ success: false, message: "AI returned an empty pathway. Try again." });
+    }
+
+    pathway = normalizePathway(pathway, title);
+
+    await supabase.from("ai_knowledge_base").insert({
+      institution: "shared",
+      faculty: String(user.user_metadata?.faculty || "General"),
+      academic_year: String(user.user_metadata?.academic_year || "Year 1"),
+      topic_hash: pathwayHash,
+      original_question: "Pathway v8 regenerated (" + language + "): " + title,
+      ai_response: JSON.stringify(pathway),
+    });
+
+    res.json({ success: true, lesson: pathway, regenerated: true });
+  } catch (error: any) {
+    console.error("Regenerate pathway error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not regenerate pathway." });
+  }
+});
+
+/* ============================================================
+   DEEP-DIVE EXPANSION ENDPOINT (for a unit)
+   ============================================================ */
+router.post("/ai/expand-deep", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const supabase = res.locals.supabase;
+    const user = res.locals.user;
+    const gk = groupKey(user);
+
+    const documentId =
+      typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId)
+        ? req.body.documentId
+        : null;
+    const courseTitle = readText(req.body?.courseTitle, 160);
+    const unitIndex = Number.isFinite(req.body?.unitIndex)
+      ? Number(req.body.unitIndex)
+      : Number.isFinite(req.body?.chapterIndex)
+        ? Number(req.body.chapterIndex)
+        : 0;
+    const unit = req.body?.unit || req.body?.chapter || {};
+    const lang = readText(req.body?.lang, 4) || "EN";
+    const langWord = lang === "RW" ? "Kinyarwanda" : lang === "FR" ? "French" : "English";
+
+    const cacheKey = hashText(
+      gk + "::deep8::" + lang + "::" + courseTitle + "::" + unitIndex + "::" + String(unit.title || "")
+    );
+
+    const { data: cached } = await supabase
+      .from("ai_knowledge_base")
+      .select("ai_response")
+      .eq("topic_hash", cacheKey)
+      .maybeSingle();
+    if (cached?.ai_response) {
+      try {
+        return res.json({ success: true, ...JSON.parse(cached.ai_response), cached: true });
+      } catch {}
+    }
+
+    let docContext = "";
+    if (documentId) {
+      const { data: doc } = await supabase
+        .from("documents")
+        .select("extracted_text")
+        .eq("id", documentId)
+        .maybeSingle();
+      if (doc?.extracted_text) {
+        docContext = `\nDOCUMENT EXCERPT:\n${String(doc.extracted_text).slice(0, 6000)}`;
+      }
+    }
+
+    const prompt = `You are a university lecturer in Rwanda expanding ONE unit into a full Deep Dive lecture in ${langWord}.
+
+UNIT:
+Title: ${unit.title || ""}
+Summary: ${unit.summary || ""}
+Key points: ${(unit.keyPoints || []).join("; ")}
+${docContext}
+
+Return STRICT JSON ONLY:
+{
+  "deep": "10–18 sentences full lecture explanation.",
+  "examples": [{ "title": "...", "body": "..." }],
+  "formula": "optional",
+  "quiz": [{ "question": "...", "options": ["A","B","C","D"], "correctIndex": 0, "feedback": "..." }]
+}
+Language: ${langWord}. No markdown. Use real content from the document.`;
+
+    const raw = await generateAIResponse("Expand deep dive v8", prompt);
+    let payload: any;
+    try {
+      payload = safeParseJson(raw);
+    } catch {
+      payload = { deep: raw };
+    }
+
+    await supabase.from("ai_knowledge_base").insert({
+      institution: String(user.user_metadata?.institution || "default_school"),
+      faculty: String(user.user_metadata?.faculty || "default_faculty"),
+      academic_year: String(user.user_metadata?.academic_year || "default_class"),
+      topic_hash: cacheKey,
+      original_question: `Deep ${courseTitle} / ${unit.title}`,
+      ai_response: JSON.stringify(payload),
+    });
+
+    res.json({ success: true, ...payload, cached: false });
+  } catch (error: any) {
+    console.error("Expand deep error:", error?.message || error);
+    res.status(500).json({ success: false, message: "Could not expand Deep Dive." });
+  }
+});
+
+/* ============================================================
+   CLASS-LOCKED JONATHAN
    ============================================================ */
 router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
   const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
@@ -305,31 +561,26 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
 
     const sessionContext = req.body?.sessionContext || {};
     const courseTitle = readText(sessionContext.courseTitle, 160);
-    const chapterIndex = Number.isFinite(sessionContext.chapterIndex)
-      ? Number(sessionContext.chapterIndex)
-      : 0;
-    const chapter = sessionContext.chapter || {};
-    const chapterTitle = readText(chapter.title, 200);
-    const chapterSubtitle = readText(chapter.subtitle, 400);
-    const chapterSummary = readText(chapter.summary, 1200);
-    const chapterConcepts = Array.isArray(chapter.concepts)
-      ? chapter.concepts.slice(0, 12).map((x: any) => readText(x, 300))
+    const unitIndex = Number.isFinite(sessionContext.unitIndex)
+      ? Number(sessionContext.unitIndex)
+      : Number.isFinite(sessionContext.chapterIndex)
+        ? Number(sessionContext.chapterIndex)
+        : 0;
+    const unit = sessionContext.unit || sessionContext.chapter || {};
+    const unitTitle = readText(unit.title, 200);
+    const unitSummary = readText(unit.summary, 1500);
+    const unitKeyPoints = Array.isArray(unit.keyPoints)
+      ? unit.keyPoints.slice(0, 12).map((x: any) => readText(x, 300))
       : [];
-    const chapterExample = readText(chapter.example, 1200);
-    const chapterFormula = readText(chapter.formula, 400);
-    const chapterPitfalls = Array.isArray(chapter.pitfalls)
-      ? chapter.pitfalls.slice(0, 8).map((x: any) => readText(x, 300))
-      : [];
-    const chapterDeep = readText(chapter.deep, 4000);
+    const unitDeep = readText(unit.deep, 4000);
     const sessionLang = readText(sessionContext.lang, 4) || "EN";
     const langWord =
       sessionLang === "RW" ? "Kinyarwanda" : sessionLang === "FR" ? "French" : "English";
 
-    // Cache key per course+chapter+lang+question
-    const stepKey = hashText(courseTitle + "::" + chapterIndex + "::" + chapterTitle);
+    const stepKey = hashText(courseTitle + "::" + unitIndex + "::" + unitTitle);
     const questionHash = crypto
       .createHash("md5")
-      .update(gk + "::chat2::" + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase())
+      .update(gk + "::chat8::" + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase())
       .digest("hex");
 
     const { data: cached } = await supabase
@@ -346,7 +597,6 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       }
     }
 
-    // Pull document excerpt around the current chapter
     let docContext = "";
     if (documentId) {
       const { data: doc } = await supabase
@@ -355,48 +605,33 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
         .eq("id", documentId)
         .maybeSingle();
       if (doc?.extracted_text) {
-        const text = String(doc.extracted_text);
-        // Find chapter title in doc, slice around it
-        const idx = chapterTitle ? text.toLowerCase().indexOf(chapterTitle.toLowerCase()) : -1;
-        const start = idx > 0 ? Math.max(0, idx - 1500) : 0;
-        const slice = text.slice(start, start + 5000);
-        docContext = `\nSOURCE DOCUMENT EXCERPT (${doc.file_name}):\n${slice}`;
+        docContext = `\nDOCUMENT EXCERPT (${doc.file_name}):\n${String(doc.extracted_text).slice(0, 5000)}`;
       }
     }
 
-    const chapterBlock = `
+    const unitBlock = `
 COURSE: ${courseTitle || "Vibe Learning"}
-CHAPTER INDEX: ${chapterIndex + 1}
-CHAPTER TITLE: ${chapterTitle || "(none)"}
-SUBTITLE: ${chapterSubtitle || "(none)"}
-SUMMARY: ${chapterSummary || "(none)"}
-CONCEPTS:
-${chapterConcepts.map((c: string) => "- " + c).join("\n") || "(none)"}
-EXAMPLE: ${chapterExample || "(none)"}
-FORMULA: ${chapterFormula || "(none)"}
-PITFALLS:
-${chapterPitfalls.map((c: string) => "- " + c).join("\n") || "(none)"}
-DEEP: ${chapterDeep || "(none)"}
+UNIT INDEX: ${unitIndex + 1}
+UNIT TITLE: ${unitTitle || "(none)"}
+SUMMARY: ${unitSummary || "(none)"}
+KEY POINTS:
+${unitKeyPoints.map((c: string) => "- " + c).join("\n") || "(none)"}
+DEEP: ${unitDeep || "(none)"}
 `;
 
     const systemPrompt = `You are Jonathan, an elite university-level AI lecturer for Rwandan students.
-You are the class teacher for the CURRENT COURSE and CURRENT CHAPTER below. You have full authority to teach, expand, edit, test, diagram, and switch the class.
+You teach the CURRENT UNIT below. You have full authority to explain, expand, diagram, test, edit, switch, and supplement from general/internet knowledge.
 
-You MUST:
-1. Stay on the current course/chapter as the default anchor. Use the SOURCE DOCUMENT EXCERPT and CHAPTER BLOCK first.
-2. If the student asks for more detail than the notes contain, you MAY use your general academic knowledge and current internet-level knowledge — but keep it consistent with the Rwandan university curriculum. Clearly say when you are supplementing the notes.
-3. Explain at university level (precise, technical, exam-ready). No kid-level filler.
-4. Reply in ${langWord}.
+Reply in ${langWord}. University level, exam-ready.
 
-You can return ONE of these special JSON payloads when the student requests an action (STRICT JSON only, no markdown):
-
-- Diagram:  {"action":"diagram","type":"flow|mindmap|steps","title":"...","nodes":["...","..."]}
+Return ONE of these special STRICT JSON payloads when the user requests the action:
+- Diagram: {"action":"diagram","diagram":{"type":"flow|architecture|steps|hierarchy","title":"...","nodes":[{"id":"n1","label":"...","sub":"..."}],"edges":[{"from":"n1","to":"n2","label":"..."}]}}
 - Mini test: {"action":"test","mcqs":[{"question":"...","options":["A","B","C","D"],"correctIndex":0,"feedback":"..."}]}
-- Edit current chapter: {"action":"edit_chapter","patch":{"title":"...","subtitle":"...","summary":"...","concepts":["..."],"example":"...","formula":"...","pitfalls":["..."],"deep":"..."}}  (only include fields you want to change)
-- Switch topic/course:  {"action":"switch_topic","topic":"<new topic>"}
-- Otherwise, reply with normal teaching text (not JSON).
+- Edit current unit: {"action":"edit_chapter","patch":{"title":"...","summary":"...","keyPoints":["..."],"deep":"..."}}
+- Switch topic/course: {"action":"switch_topic","topic":"<new topic>"}
+- Otherwise: normal teaching text (not JSON).
 
-${chapterBlock}
+${unitBlock}
 ${docContext}
 `;
 
@@ -414,39 +649,18 @@ ${docContext}
     let toCache: any;
     if (payload?.action === "switch_topic" && payload.topic) {
       toCache = { reply: `Switching to ${payload.topic}…`, action: "switch_topic", topic: String(payload.topic) };
-      res.status(200).json({ success: true, ...toCache, cached: false });
     } else if (payload?.action === "diagram") {
-      toCache = {
-        reply: String(payload.title || "Diagram"),
-        action: "diagram",
-        diagram: {
-          type: String(payload.type || "flow"),
-          title: String(payload.title || "Diagram"),
-          nodes: Array.isArray(payload.nodes) ? payload.nodes.map(String) : [],
-        },
-      };
-      res.status(200).json({ success: true, ...toCache, cached: false });
+      toCache = { reply: String(payload.diagram?.title || "Diagram"), action: "diagram", diagram: payload.diagram };
     } else if (payload?.action === "test") {
       toCache = {
-        reply: "Here is a quick test for this chapter.",
+        reply: "Here is a quick test.",
         action: "test",
-        mcqs: Array.isArray(payload.mcqs)
-          ? payload.mcqs.map((q: any) => ({
-              question: String(q.question || ""),
-              options: Array.isArray(q.options) ? q.options.map(String) : ["A", "B"],
-              correctIndex: Number.isFinite(q.correctIndex) ? q.correctIndex : 0,
-              feedback: String(q.feedback || ""),
-            }))
-          : [],
+        mcqs: Array.isArray(payload.mcqs) ? payload.mcqs.map(mapQuiz) : [],
       };
-      res.status(200).json({ success: true, ...toCache, cached: false });
     } else if (payload?.action === "edit_chapter" && payload.patch) {
-      toCache = { reply: "Chapter updated.", action: "edit_chapter", patch: payload.patch };
-      res.status(200).json({ success: true, ...toCache, cached: false });
+      toCache = { reply: "Unit updated.", action: "edit_chapter", patch: payload.patch };
     } else {
-      const reply = String(raw || "Jonathan could not answer right now.");
-      toCache = { reply };
-      res.status(200).json({ success: true, reply, cached: false });
+      toCache = { reply: String(raw || "…") };
     }
 
     await supabase.from("ai_knowledge_base").insert({
@@ -454,9 +668,11 @@ ${docContext}
       faculty: String(user.user_metadata?.faculty || "default_faculty"),
       academic_year: String(user.user_metadata?.academic_year || "default_class"),
       topic_hash: questionHash,
-      original_question: `${courseTitle} / ${chapterTitle}: ${userMessage}`,
+      original_question: `${courseTitle} / ${unitTitle}: ${userMessage}`,
       ai_response: JSON.stringify(toCache),
     });
+
+    res.status(200).json({ success: true, ...toCache, cached: false });
   } catch (error) {
     console.error("AI chat error:", error);
     res.status(500).json({ success: false, message: "AI failed to respond." });
@@ -464,7 +680,7 @@ ${docContext}
 });
 
 /* ============================================================
-   GENERAL JONATHAN (unrestricted, internet-level, no class lock)
+   GENERAL JONATHAN
    ============================================================ */
 router.post("/ai/chat-general", requireAuth, async (req: Request, res: Response) => {
   const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
@@ -490,8 +706,7 @@ router.post("/ai/chat-general", requireAuth, async (req: Request, res: Response)
       return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
     }
 
-    const systemPrompt = `You are General Jonathan, an unrestricted AI assistant for Rwandan university students.
-Answer in ${langWord}. You may use general academic knowledge and internet-level knowledge. Be precise, concise, exam-oriented. No markdown code fences.`;
+    const systemPrompt = `You are General Jonathan, an unrestricted AI assistant for Rwandan university students. Reply in ${langWord}. Use general academic and internet-level knowledge. Be concise, exam-oriented. No markdown code fences.`;
     const reply = await generateAIResponse(userMessage, systemPrompt);
 
     await supabase.from("ai_knowledge_base").insert({
@@ -563,7 +778,7 @@ router.post("/ai/generate-test", requireAuth, async (req: Request, res: Response
 
     const prompt = `Generate a university-level test with 5 MCQs (4 options) and 2 typed questions from this text. Output STRICT JSON only:
 {"mcqs":[{"question":"...","options":["A","B","C","D"],"correctIndex":0,"feedback":"..."}],"typed":[{"question":"...","answer":"..."}]}
-Text: ${sourceText.slice(0, 8000)}`;
+Text: ${sourceText.slice(0, 6000)}`;
 
     const rawReply = await generateAIResponse("Generate test", prompt);
     const testData = safeParseJson(rawReply);
@@ -653,7 +868,7 @@ router.post("/ai/generate-lesson", requireAuth, async (req: Request, res: Respon
 
     const prompt = `Convert this document into a university-level lecture summary. Output STRICT JSON only:
 {"summary":"3–5 sentences","key_points":["..."],"analogy":"optional","formula":"optional","exam_tip":"one exam tip"}
-Text: ${sourceText.slice(0, 8000)}`;
+Text: ${sourceText.slice(0, 6000)}`;
 
     const rawReply = await generateAIResponse("Generate vibe lesson", prompt);
     const lessonData = safeParseJson(rawReply);
