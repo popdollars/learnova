@@ -110,6 +110,8 @@ function summaryClean(input: string, maxWords = 160): string {
       if (l.startsWith("feel free")) return false;
       if (l.startsWith("let me know if")) return false;
       if (l.startsWith("hope this helps")) return false;
+      if (l.startsWith("could you please share")) return false;
+      if (l.startsWith("what specific")) return false;
       return true;
     })
     .join("\n")
@@ -673,7 +675,13 @@ router.post("/ai/generate-exam", requireAuth, async (req: Request, res: Response
   }
 });
 
-/* JONATHAN — scope dispatcher */
+/* ============================================================
+   JONATHAN — smart dispatcher with Auto mode
+   - Always answers the actual question.
+   - Cache first (no credits if already answered).
+   - Auto: chooses general vs class from question text.
+   - No dumping unrelated formulas. No "could you please share…" filler.
+   ============================================================ */
 
 const GREETING_RE = /^(hi|hey|hello|yo|habari|muraho|bonjour|salut|good\s+(morning|afternoon|evening))\b[\s!?.]*$/i;
 
@@ -687,6 +695,22 @@ function greetingReply(lang: string, scope: "class" | "general"): string {
   return scope === "class" ? "Hey. Want to continue this unit?" : "Hey. What do you want to study today?";
 }
 
+/* Detect whether a question should use general knowledge instead of the current unit. */
+function isGeneralQuestion(q: string): boolean {
+  const s = q.toLowerCase().trim();
+  // Explicitly refers to the current unit/diagram -> class mode.
+  if (/(this unit|this chapter|this diagram|the arrows|this lesson|current unit|current lesson|this formula|this example|this summary|this quiz)/i.test(s)) return false;
+  // "explain this" / "explain the diagram" -> class mode.
+  if (/^explain (this|the current|the diagram|the formula)/i.test(s)) return false;
+  // Anything else that is a direct question about software/how-to/formula/definitions -> general.
+  if (/^(what|why|how|where|when|which|who|is|are|do|does|can|could|should|define|difference between|explain)/i.test(s)) return true;
+  // Asking about formulas/functions/software tools -> general.
+  if (/(sum|average|avg|count|vlookup|hlookup|xlookup|if\s*\(|iferror|index|match|concatenate|trim|round|filter|sort|pivot|chart|graph|formula|function|excel|word|powerpoint|pdf|convert|save|export|print|shortcut)/i.test(s)) return true;
+  // Topic of another subject.
+  if (/(physics|biology|chemistry|math|geography|history|english|kinyarwanda|french)/i.test(s)) return true;
+  return false;
+}
+
 router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
   const userMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!userMessage) return res.status(400).json({ success: false, message: "Message is required." });
@@ -697,12 +721,23 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     const gk = groupKey(user);
 
     const sessionContext = req.body?.sessionContext || {};
-    const scope: "class" | "general" = sessionContext.scope === "general" ? "general" : "class";
+    const modeIn = String(req.body?.chatMode || sessionContext.scope || "auto").toLowerCase();
+    const requestedMode: "auto" | "class" | "general" =
+      modeIn === "general" ? "general" : modeIn === "class" ? "class" : "auto";
+
     const sessionLang = readText(sessionContext.lang, 4) || "EN";
     const langWord = sessionLang === "RW" ? "Kinyarwanda" : sessionLang === "FR" ? "French" : "English";
 
+    const treatAsGeneral =
+      requestedMode === "general" ||
+      (requestedMode === "auto" && isGeneralQuestion(userMessage));
+
     if (GREETING_RE.test(userMessage)) {
-      return res.status(200).json({ success: true, reply: greetingReply(sessionLang, scope), cached: false });
+      return res.status(200).json({
+        success: true,
+        reply: greetingReply(sessionLang, treatAsGeneral ? "general" : "class"),
+        cached: false,
+      });
     }
 
     const documentId = typeof req.body?.documentId === "string" && UUID_PATTERN.test(req.body.documentId) ? req.body.documentId : null;
@@ -715,7 +750,7 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     const unitDeep = readText(unit.deep, 4000);
     const hasUnitContext = !!unitTitle || !!unitSummary || unitKeyPoints.length > 0 || !!unitDeep || !!documentId;
 
-    if (scope === "class" && !hasUnitContext) {
+    if (!treatAsGeneral && requestedMode === "class" && !hasUnitContext) {
       const reply =
         sessionLang === "RW"
           ? "Nta somo urimo. Fungura isomo muri My Class, cyangwa mbwira ikiganiro ushaka kwiga."
@@ -725,8 +760,13 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       return res.status(200).json({ success: true, reply, cached: false });
     }
 
-    const stepKey = hashText(courseTitle + "::" + unitIndex + "::" + unitTitle + "::" + scope);
-    const questionHash = crypto.createHash("md5").update(gk + "::chat12::" + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase()).digest("hex");
+    const stepKey = treatAsGeneral
+      ? hashText("general::" + userMessage.toLowerCase())
+      : hashText(courseTitle + "::" + unitIndex + "::" + unitTitle + "::class");
+    const questionHash = crypto
+      .createHash("md5")
+      .update(gk + (treatAsGeneral ? "::chatgen14::" : "::chat14::") + stepKey + "::" + sessionLang + "::" + userMessage.toLowerCase())
+      .digest("hex");
 
     const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", questionHash).maybeSingle();
     if (cached?.ai_response) {
@@ -735,7 +775,7 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
     }
 
     let docContext = "";
-    if (documentId) {
+    if (documentId && !treatAsGeneral) {
       const { data: doc } = await supabase.from("documents").select("file_name, extracted_text").eq("id", documentId).maybeSingle();
       if (doc?.extracted_text) {
         const text = String(doc.extracted_text);
@@ -745,20 +785,51 @@ router.post("/ai/chat", requireAuth, async (req: Request, res: Response) => {
       }
     }
 
-    const systemPrompt =
-      scope === "general"
-        ? `You are Jonathan, a warm, smart study partner for Rwandan university students on the Home page.\n\nReply in ${langWord}.\n${PLAIN_ENGLISH_RULES}\nYou CAN: explain any topic; suggest study plans; make mini quizzes; chat kindly about stress, motivation, planning.\nREPLY LENGTH: 60–140 words. Direct first. No preamble.`
-        : `You are Jonathan, a Rwandan university lecturer teaching the current unit.\n\nReply in ${langWord}.\n${PLAIN_ENGLISH_RULES}\n\nCURRENT UNIT:\nCourse: ${courseTitle || "Vibe Learning"}\nUnit: ${unitIndex + 1}${unitTitle ? " — " + unitTitle : ""}\nSummary: ${unitSummary || "(none)"}\nKey points: ${unitKeyPoints.join("; ") || "(none)"}\nDeep notes: ${unitDeep || "(none)"}\n${docContext}\n\nGROUNDED RULES:\n- Use ONLY the unit block and source for facts.\n- If off-topic: one line marked "Not in your notes — general answer:" then 1–2 lines.\n- Personal or non-class questions: "That's outside this unit — switch to General AI on Home for that." and stop.\n\nREPLY LENGTH: 60–140 words.`;
+    const generalPrompt = `You are Jonathan, a smart study partner for Rwandan university students.
+The student asked a GENERAL question. Answer ONLY that question. Do not dump unrelated formulas or topics.
 
+Reply in ${langWord}.
+${PLAIN_ENGLISH_RULES}
+
+STRICT RULES:
+- Read the question carefully. Reply with the exact answer.
+- For "how to …" questions: give short step-by-step instructions (numbered list, one action per line).
+- For "formula" questions: give the exact formula and one tiny example.
+- For "what is / define": one-line definition, then one short example.
+- Do NOT mention VLOOKUP or SUM unless the question is actually about VLOOKUP or SUM.
+- Do NOT say "could you share the specific question" or "what would you like help with". Just answer.
+- REPLY LENGTH: 40–120 words.`;
+
+    const classPrompt = `You are Jonathan, a Rwandan university lecturer teaching the current unit.
+
+Reply in ${langWord}.
+${PLAIN_ENGLISH_RULES}
+
+CURRENT UNIT:
+Course: ${courseTitle || "Vibe Learning"}
+Unit: ${unitIndex + 1}${unitTitle ? " — " + unitTitle : ""}
+Summary: ${unitSummary || "(none)"}
+Key points: ${unitKeyPoints.join("; ") || "(none)"}
+Deep notes: ${unitDeep || "(none)"}
+${docContext}
+
+RULES:
+- If the question is about the current unit, answer from the unit block.
+- If the question is clearly a different topic (not in this unit), still answer the question directly first, then one line: "Not in this unit — general answer." 
+- Do not force unrelated formulas.
+- Do not say "could you share the specific question".
+- REPLY LENGTH: 40–120 words.`;
+
+    const systemPrompt = treatAsGeneral ? generalPrompt : classPrompt;
     const raw = await generateAIResponse(userMessage, systemPrompt);
-    const reply = summaryClean(raw || "", scope === "class" ? 160 : 180) || "I don't have a reliable answer for that yet.";
+    const reply = summaryClean(raw || "", treatAsGeneral ? 160 : 140) || "I don't have a reliable answer for that yet.";
 
     await supabase.from("ai_knowledge_base").insert({
       institution: String(user.user_metadata?.institution || "default_school"),
       faculty: String(user.user_metadata?.faculty || "default_faculty"),
       academic_year: String(user.user_metadata?.academic_year || "default_class"),
       topic_hash: questionHash,
-      original_question: `[${scope}] ${courseTitle} / ${unitTitle}: ${userMessage}`,
+      original_question: `[${treatAsGeneral ? "general" : "class"}] ${courseTitle} / ${unitTitle}: ${userMessage}`,
       ai_response: JSON.stringify({ reply }),
     });
 
@@ -783,14 +854,25 @@ router.post("/ai/chat-general", requireAuth, async (req: Request, res: Response)
       return res.status(200).json({ success: true, reply: greetingReply(lang, "general"), cached: false });
     }
 
-    const hash = crypto.createHash("md5").update(gk + "::general12::" + lang + "::" + userMessage.toLowerCase()).digest("hex");
+    const hash = crypto.createHash("md5").update(gk + "::general14::" + lang + "::" + userMessage.toLowerCase()).digest("hex");
     const { data: cached } = await supabase.from("ai_knowledge_base").select("ai_response").eq("topic_hash", hash).maybeSingle();
     if (cached?.ai_response) return res.status(200).json({ success: true, reply: cached.ai_response, cached: true });
 
-    const systemPrompt = `You are Jonathan, a warm, smart study partner for Rwandan university students (Home page).\n\nReply in ${langWord}.\n${PLAIN_ENGLISH_RULES}\nYou CAN answer general knowledge, suggest study plans, give mini quizzes, and talk kindly about stress, motivation, planning.\nREPLY LENGTH: 60–140 words. Direct first.`;
+    const systemPrompt = `You are Jonathan, a smart study partner for Rwandan university students (Home page).
+
+Reply in ${langWord}.
+${PLAIN_ENGLISH_RULES}
+
+STRICT RULES:
+- Read the question carefully. Reply with the exact answer.
+- For "how to" questions: numbered steps, one action per line.
+- For "formula" questions: exact formula + one tiny example.
+- Do NOT dump unrelated formulas or topics.
+- Do NOT say "could you share the specific question".
+- REPLY LENGTH: 40–120 words.`;
 
     const reply = await generateAIResponse(userMessage, systemPrompt);
-    const finalReply = summaryClean(reply || "", 180) || "I couldn't produce a reliable answer.";
+    const finalReply = summaryClean(reply || "", 160) || "I couldn't produce a reliable answer.";
 
     await supabase.from("ai_knowledge_base").insert({
       institution: String(user.user_metadata?.institution || "default_school"),

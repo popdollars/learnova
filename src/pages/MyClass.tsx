@@ -5,7 +5,9 @@ import {
   ArrowLeft, ArrowRight, Check, LoaderCircle, AlertCircle,
   RotateCcw, Sparkles, Send, Globe, BookOpen,
   MessageCircle, X, Network, ClipboardCheck, Lightbulb,
-  HelpCircle, Plus, ListChecks, Zap, Play,
+  HelpCircle, Plus, ListChecks, Zap, Play, Trash2,
+  Search, Mic, Home, Upload, User, MoreVertical, Grid3x3, List,
+  BookMarked, GraduationCap, FileText, Clock,
 } from 'lucide-react'
 import type { ApiResult } from '../types'
 
@@ -41,6 +43,7 @@ type Unit = UnitOutline & UnitFull
 type FinalExam = { title?: string; description?: string; mcqs: QuizQ[]; typed: { question: string; answer: string }[] }
 type Pathway = { topic: string; title: string; estimatedMinutes?: number; units: Unit[]; finalExam?: FinalExam; hash?: string; language?: string }
 type Lang = 'EN' | 'RW' | 'FR'
+type ChatMode = 'auto' | 'class' | 'general'
 
 const C = {
   bg: '#0f172a',
@@ -59,6 +62,10 @@ const C = {
   purpleSoft: 'rgba(167,139,250,0.10)',
   red: '#f87171',
   redSoft: 'rgba(248,113,113,0.10)',
+  pink: '#f472b6',
+  pinkSoft: 'rgba(244,114,182,0.10)',
+  teal: '#2dd4bf',
+  tealSoft: 'rgba(45,212,191,0.10)',
 }
 
 const CACHE_KEY = (id: string, lang: Lang) => `learnova_vibe_path_v10_${lang}_${id}`
@@ -115,11 +122,31 @@ function saveCovered(id: string, lang: Lang, data: Record<string, boolean>) {
   try { localStorage.setItem(COVERED_KEY(id, lang), JSON.stringify(data)) } catch {}
 }
 
+const SUBJECT_STYLE: Record<string, { color: string; soft: string; icon: any }> = {
+  excel: { color: C.green, soft: C.greenSoft, icon: FileText },
+  odk: { color: C.amber, soft: C.amberSoft, icon: BookOpen },
+  ict: { color: C.blue, soft: C.blueSoft, icon: GraduationCap },
+  word: { color: C.purple, soft: C.purpleSoft, icon: BookMarked },
+  file: { color: C.teal, soft: C.tealSoft, icon: FileText },
+  default: { color: C.blue, soft: C.blueSoft, icon: BookOpen },
+}
+function subjectStyle(subject?: string) {
+  const s = (subject || '').toLowerCase()
+  if (s.includes('excel')) return SUBJECT_STYLE.excel
+  if (s.includes('odk')) return SUBJECT_STYLE.odk
+  if (s.includes('ict') || s.includes('comput')) return SUBJECT_STYLE.ict
+  if (s.includes('word')) return SUBJECT_STYLE.word
+  if (s.includes('file') || s.includes('manage')) return SUBJECT_STYLE.file
+  return SUBJECT_STYLE.default
+}
+
 const UI: Record<Lang, Record<string, string>> = {
   EN: {
     back: 'Back', greeting: "Hi, I'm Jonathan. What do you want to study today?",
-    subGreeting: 'Type a topic or open a document. I will build a school-like course.',
+    subGreeting: 'Type a topic, ask a question, or open a document. I will build a school-like course.',
     placeholder: 'e.g. ODK, Physics, Excel 2007…',
+    goodMorning: 'Good morning', goodAfternoon: 'Good afternoon', goodEvening: 'Good evening',
+    brand: 'VIBE LEARNING',
     buildingOutline: 'Building outline…', analysing: 'Jonathan is reading', designing: 'and finding the chapters…',
     outlineFailed: 'Could not build outline', tryAgain: 'Try again',
     unitLabel: 'Unit', of: 'of', covered: 'Covered', active: 'Active', next: 'Next',
@@ -141,21 +168,35 @@ const UI: Record<Lang, Record<string, string>> = {
     units: 'Units', addUnit: '+ Add a unit', addUnitPrompt: 'What unit do you want to add?',
     addUnitPlaceholder: 'e.g. ODK Briefcase troubleshooting', addUnitConfirm: 'Add', addUnitCancel: 'Cancel', addingUnit: 'Adding…',
     progress: 'Progress', testMe: 'Test me on this unit', hintMe: 'Hint for this unit', askMe: 'Ask a question',
-    askAI: 'Ask Jonathan', classMode: 'In class', generalMode: 'General AI', close: 'Close',
+    askAI: 'Ask Jonathan', classMode: 'In class', generalMode: 'General AI', autoMode: 'Auto', close: 'Close',
     askPlaceholder: 'Ask anything…', thinking: 'Thinking…',
     correct: 'Correct.', wrongHelp: 'Not quite — explanation:',
     noDocs: 'No documents yet. You can still type a topic above.',
-    uploadFirst: 'Upload a document', startCourse: 'Start course',
+    uploadFirst: 'Upload PDF', startCourse: 'Start Course', continueCourse: 'Continue',
     notFound: 'Not in your saved courses — generate a fresh one:',
     generateFree: 'Generate course for',
     needMoreUnits: 'Generate at least 3 units first so the exam has content to test you on.',
     unitPlaceholder: 'Not built yet',
     forThisUnit: 'For this unit',
+    classCourses: 'YOUR COURSES',
+    classCoursesSub: 'courses available',
+    remove: 'Remove', open: 'Open',
+    confirmRemove: 'Remove this course from your class list?',
+    allTab: 'All', inProgressTab: 'In Progress', completedTab: 'Completed',
+    sortRecent: 'Recently opened', listView: 'List view', gridView: 'Grid view',
+    notStarted: 'Not started',
+    navHome: 'Home', navCourses: 'My Courses', navUpload: 'Upload', navTutor: 'AI Tutor', navProfile: 'Profile',
+    searchAria: 'Search your learning…',
+    uploadPdf: '+ Upload PDF',
+    lessonsSuffix: 'lessons',
+    completedPct: 'completed',
   },
   RW: {
     back: 'Subira inyuma', greeting: 'Muraho, ni Jonathan. Ni iki ushaka kwiga uyu munsi?',
-    subGreeting: 'Andika ikiganiro cyangwa fungura inyandiko. Nzakubakira isomo rya shuri.',
+    subGreeting: 'Andika ikiganiro, baza ikibazo, cyangwa fungura inyandiko. Nzakubakira isomo rya shuri.',
     placeholder: 'Urugero: ODK, Excel 2007…',
+    goodMorning: 'Mwaramutse', goodAfternoon: 'Mwiriwe', goodEvening: 'Mwiruke',
+    brand: 'VIBE LEARNING',
     buildingOutline: 'Turakora urutonde rw’ibyici…', analysing: 'Jonathan arasoma', designing: 'kandi arashaka ibyici…',
     outlineFailed: 'Ntibyashobotse gukora urutonde', tryAgain: 'Gerageza ukundi',
     unitLabel: 'Igice', of: 'kuri', covered: 'Byakozwe', active: 'Bikora', next: 'Bikurikira',
@@ -177,21 +218,35 @@ const UI: Record<Lang, Record<string, string>> = {
     units: 'Ibyici', addUnit: '+ Ongeraho igice', addUnitPrompt: 'Ni ikihe gice ushaka kongeraho?',
     addUnitPlaceholder: 'Urugero: ODK Briefcase troubleshooting', addUnitConfirm: 'Ongeraho', addUnitCancel: 'Hagarika', addingUnit: 'Turongeraho…',
     progress: 'Intambwe', testMe: 'Ngerageze kuri iki gice', hintMe: 'Inama y’iki gice', askMe: 'Baza ikibazo',
-    askAI: 'Baza Jonathan', classMode: 'Muri class', generalMode: 'AI Rusange', close: 'Funga',
+    askAI: 'Baza Jonathan', classMode: 'Muri class', generalMode: 'AI Rusange', autoMode: 'Auto', close: 'Funga',
     askPlaceholder: 'Baza ikintu cyose…', thinking: 'Aratekereza…',
     correct: 'Byiza.', wrongHelp: 'Si byo — igisobanuro:',
     noDocs: 'Nta nyandiko ufite. Ushobora kwandika ikiganiro hejuru.',
-    uploadFirst: 'Ohereza inyandiko', startCourse: 'Tangira isomo',
+    uploadFirst: 'Ohereza PDF', startCourse: 'Tangira isomo', continueCourse: 'Komeza',
     notFound: 'Ntabwo kiri mu masomo yawe — kora ishisha:',
     generateFree: 'Kora isomo kuri',
     needMoreUnits: 'Banza ukore nibura ibyici 3 kugira ngo ikizamini kigire ibyo kugerageza.',
     unitPlaceholder: 'Ntikirakorwa',
     forThisUnit: 'Kuri iki gice',
+    classCourses: 'AMASOMO YAWE',
+    classCoursesSub: 'amasomo aboneka',
+    remove: 'Kuraho', open: 'Fungura',
+    confirmRemove: 'Gukuramo iri somo ku rutonde rw’ishuri ryawe?',
+    allTab: 'Byose', inProgressTab: 'Bikomeje', completedTab: 'Byarangiye',
+    sortRecent: 'Bishya byafunguwe', listView: 'Urutonde', gridView: 'Amakarita',
+    notStarted: 'Ntibitangira',
+    navHome: 'Ahabanza', navCourses: 'Amasomo', navUpload: 'Ohereza', navTutor: 'AI Tutor', navProfile: 'Umwirondoro',
+    searchAria: 'Shakisha amasomo…',
+    uploadPdf: '+ Ohereza PDF',
+    lessonsSuffix: 'ibyici',
+    completedPct: 'byarangiye',
   },
   FR: {
     back: 'Retour', greeting: "Salut, je suis Jonathan. Qu'est-ce que tu veux étudier ?",
-    subGreeting: 'Tape un sujet ou ouvre un document. Je construis un cours scolaire.',
+    subGreeting: 'Tape un sujet, pose une question ou ouvre un document. Je construis un cours scolaire.',
     placeholder: 'ex. ODK, Physique, Excel 2007…',
+    goodMorning: 'Bonjour', goodAfternoon: 'Bon après-midi', goodEvening: 'Bonsoir',
+    brand: 'VIBE LEARNING',
     buildingOutline: 'Construction du plan…', analysing: 'Jonathan lit', designing: 'et trouve les chapitres…',
     outlineFailed: 'Le plan n’a pas pu être créé', tryAgain: 'Réessayer',
     unitLabel: 'Unité', of: 'sur', covered: 'Couvert', active: 'Actif', next: 'Suivant',
@@ -213,16 +268,28 @@ const UI: Record<Lang, Record<string, string>> = {
     units: 'Unités', addUnit: '+ Ajouter une unité', addUnitPrompt: 'Quelle unité veux-tu ajouter ?',
     addUnitPlaceholder: 'ex. ODK Briefcase troubleshooting', addUnitConfirm: 'Ajouter', addUnitCancel: 'Annuler', addingUnit: 'Ajout…',
     progress: 'Progression', testMe: 'Teste-moi sur cette unité', hintMe: 'Indice pour cette unité', askMe: 'Poser une question',
-    askAI: 'Demander à Jonathan', classMode: 'En classe', generalMode: 'IA générale', close: 'Fermer',
+    askAI: 'Demander à Jonathan', classMode: 'En classe', generalMode: 'IA générale', autoMode: 'Auto', close: 'Fermer',
     askPlaceholder: 'Pose une question…', thinking: 'Réflexion…',
     correct: 'Correct.', wrongHelp: 'Pas tout à fait — explication :',
     noDocs: 'Pas encore de documents. Tu peux taper un sujet.',
-    uploadFirst: 'Téléverser un document', startCourse: 'Commencer',
+    uploadFirst: 'Téléverser PDF', startCourse: 'Commencer', continueCourse: 'Continuer',
     notFound: 'Pas dans tes cours — génère un nouveau :',
     generateFree: 'Générer le cours pour',
     needMoreUnits: 'Génère au moins 3 unités pour que l’examen ait du contenu.',
     unitPlaceholder: 'Pas encore construit',
     forThisUnit: 'Pour cette unité',
+    classCourses: 'VOS COURS',
+    classCoursesSub: 'cours disponibles',
+    remove: 'Retirer', open: 'Ouvrir',
+    confirmRemove: 'Retirer ce cours de la liste de ta classe ?',
+    allTab: 'Tout', inProgressTab: 'En cours', completedTab: 'Terminés',
+    sortRecent: 'Récemment ouverts', listView: 'Liste', gridView: 'Grille',
+    notStarted: 'Pas commencé',
+    navHome: 'Accueil', navCourses: 'Mes cours', navUpload: 'Téléverser', navTutor: 'IA tuteur', navProfile: 'Profil',
+    searchAria: 'Rechercher un cours…',
+    uploadPdf: '+ Téléverser PDF',
+    lessonsSuffix: 'unités',
+    completedPct: 'terminé',
   },
 }
 
@@ -272,6 +339,13 @@ function Chip({
   )
 }
 
+function timeGreeting(t: Record<string, string>): string {
+  const h = new Date().getHours()
+  if (h < 12) return t.goodMorning
+  if (h < 18) return t.goodAfternoon
+  return t.goodEvening
+}
+
 export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => Promise<ApiResult> }) {
   const navigate = useNavigate()
   const [docs, setDocs] = useState<Doc[]>([])
@@ -309,12 +383,17 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
   const [addingUnit, setAddingUnit] = useState(false)
 
   const [chatOpen, setChatOpen] = useState(false)
-  const [chatMode, setChatMode] = useState<'class' | 'general'>('class')
+  const [chatMode, setChatMode] = useState<ChatMode>('auto')
   const [chatInput, setChatInput] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
   const [messages, setMessages] = useState<{ role: 'user' | 'ai'; text: string; diagram?: any; test?: any }[]>([])
 
   const [extrasBusy, setExtrasBusy] = useState<Record<string, boolean>>({})
+
+  // Landing page state
+  const [tab, setTab] = useState<'all' | 'inprogress' | 'completed'>('all')
+  const [view, setView] = useState<'grid' | 'list'>('grid')
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
 
   const isGeneratingRef = useRef(false)
   const hydratedRef = useRef(false)
@@ -325,6 +404,12 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
     if (phase !== 'pathway') return
     saveSession({ activeDocId, activeGoal, unitIdx, lang })
   }, [phase, activeDocId, activeGoal, unitIdx, lang])
+
+  useEffect(() => {
+    if (!path) return
+    const id = activeDocId || `topic_${(activeGoal || 'free').toLowerCase().replace(/\s+/g, '_')}`
+    saveCache(id, lang, path)
+  }, [path, activeDocId, activeGoal, lang])
 
   const loadDocs = useCallback(async () => {
     setLoadingDocs(true); setError('')
@@ -346,7 +431,7 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
       if (s && !seen.has(s.toLowerCase())) { seen.add(s.toLowerCase()); out.push(s) }
       if (out.length >= 4) break
     }
-    return out.length ? out : ['ODK Mobile Data', 'Microsoft Excel', 'ICT Skills', 'Physics']
+    return out.length ? out : ['Microsoft Excel', 'ODK Mobile Data', 'ICT Skills', 'Microsoft Word']
   }, [docs])
 
   const matches = useMemo(() => {
@@ -503,6 +588,18 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
     clearSession()
   }
 
+  const removeDoc = async (d: Doc) => {
+    const t = UI[lang]
+    if (!window.confirm(t.confirmRemove)) return
+    try {
+      await api(`/api/documents/${d.id}`, { method: 'DELETE' })
+      setDocs(prev => prev.filter(x => x.id !== d.id))
+      setMenuOpenId(null)
+    } catch (e: any) {
+      alert(e?.message || 'Could not remove.')
+    }
+  }
+
   const units = path?.units || []
   const unit = units[unitIdx] || null
   const busyForUnit = (kind: string, atIdx?: number) => {
@@ -578,7 +675,7 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
   const generateExam = async () => {
     if (!path) return
     const readyCount = units.filter(u => u.summary).length
-    if (readyCount < 3) { setGenError(t.needMoreUnits); return }
+    if (readyCount < 3) { setGenError(UI[lang].needMoreUnits); return }
     setGeneratingExam(true); setGenError('')
     try {
       const resp: any = await api('/api/ai/generate-exam', {
@@ -664,7 +761,8 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
     const q = chatInput.trim(); if (!q || chatBusy) return
     setChatInput(''); setMessages(m => [...m, { role: 'user', text: q }]); setChatBusy(true)
     try {
-      if (chatMode === 'general') {
+      const mode = chatMode
+      if (mode === 'general') {
         const res: any = await api('/api/ai/chat-general', { method: 'POST', body: JSON.stringify({ message: q, lang }) })
         setMessages(m => [...m, { role: 'ai', text: res?.reply || '…' }]); return
       }
@@ -672,7 +770,12 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
         method: 'POST',
         body: JSON.stringify({
           message: q, documentId: activeDocId || undefined,
-          sessionContext: { scope: 'class', courseTitle: path?.title || activeGoal || activeDoc?.ai_course_title || '', unitIndex: unitIdx, unit: unit || {}, lang },
+          chatMode: mode,
+          sessionContext: {
+            scope: mode === 'auto' ? 'auto' : 'class',
+            courseTitle: path?.title || activeGoal || activeDoc?.ai_course_title || '',
+            unitIndex: unitIdx, unit: unit || {}, lang,
+          },
         }),
       })
       setMessages(m => [...m, { role: 'ai', text: res?.reply || '…' }])
@@ -699,68 +802,278 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
     </div>
   )
 
-  if (phase === 'idle') return (
-    <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-        <div style={{ width: '100%', maxWidth: 760, marginTop: '-6vh' }}>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 4, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
-              <Globe size={14} color={C.muted} />
-              {(['EN', 'RW', 'FR'] as Lang[]).map(l => (
-                <button key={l} onClick={() => setLang(l)} style={{ padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 800, background: lang === l ? C.green : 'transparent', color: lang === l ? '#0b1220' : C.muted }}>{l}</button>
-              ))}
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900
+
+  /* ================= IDLE / PROFESSIONAL CLASS LANDING ================= */
+  if (phase === 'idle') {
+    const allDocs = docs
+    const totalCount = allDocs.length
+    const visibleDocs = allDocs.filter(d => {
+      const key = `learnova_covered_units_v10_${lang}_${d.id}`
+      let cov = 0, tot = 0
+      try {
+        const r = localStorage.getItem(key)
+        const c = r ? JSON.parse(r) : {}
+        cov = Object.values(c).filter(Boolean).length
+      } catch {}
+      const courseKey = CACHE_KEY(d.id, lang)
+      try {
+        const p = JSON.parse(localStorage.getItem(courseKey) || 'null')
+        tot = Array.isArray(p?.units) ? p.units.length : 0
+      } catch {}
+      const progress = tot ? cov / tot : 0
+      if (tab === 'inprogress') return progress > 0 && progress < 1
+      if (tab === 'completed') return progress >= 1
+      return true
+    })
+    const filteredBySearch = goal.trim()
+      ? visibleDocs.filter(d => matches.includes(d))
+      : visibleDocs
+
+    return (
+      <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flex: 1, padding: isMobile ? '18px 14px 90px' : '28px 36px', maxWidth: 1280, width: '100%', margin: '0 auto' }}>
+          {/* Top bar */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: isMobile ? 18 : 26 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ width: 30, height: 30, borderRadius: 9, background: C.green, display: 'grid', placeItems: 'center', color: '#0b1220', fontWeight: 800, fontSize: 12 }}>VL</div>
+              <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 1.2, color: C.green }}>{t.brand}</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: 4, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+                <Globe size={13} color={C.muted} />
+                {(['EN', 'RW', 'FR'] as Lang[]).map(l => (
+                  <button key={l} onClick={() => setLang(l)} style={{ padding: '4px 9px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 10.5, fontWeight: 800, background: lang === l ? C.green : 'transparent', color: lang === l ? '#0b1220' : C.muted }}>{l}</button>
+                ))}
+              </div>
+              <div style={{ width: 34, height: 34, borderRadius: 999, background: C.purpleSoft, border: `1px solid ${C.purple}55`, display: 'grid', placeItems: 'center', color: C.purple, fontWeight: 800, fontSize: 12 }}>
+                <User size={16} />
+              </div>
             </div>
           </div>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase', color: C.green, fontWeight: 800, marginBottom: 14 }}>
-            <Sparkles size={14} /> Vibe Learning
+
+          {/* Greeting */}
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 13, color: C.muted, marginBottom: 4 }}>{timeGreeting(t)} 👋</div>
+            <h1 style={{ fontSize: isMobile ? 24 : 'clamp(26px, 3vw, 36px)', fontWeight: 800, letterSpacing: '-0.6px', margin: '0 0 6px', lineHeight: 1.15 }}>{t.greeting}</h1>
+            <p style={{ color: C.muted, fontSize: 13.5, margin: 0 }}>{t.subGreeting}</p>
           </div>
-          <h1 style={{ fontSize: 'clamp(24px, 3.2vw, 34px)', fontWeight: 800, letterSpacing: '-0.6px', margin: '0 0 8px', lineHeight: 1.2 }}>{t.greeting}</h1>
-          <p style={{ color: C.muted, fontSize: 14, margin: '0 0 26px' }}>{t.subGreeting}</p>
+
+          {/* Search */}
           <form onSubmit={e => { e.preventDefault(); const q = goal.trim(); if (!q) return; if (matches.length) void openDoc(matches[0]); else void openFreeTopic(q) }}
-            style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 10px 10px 18px', borderRadius: 16, background: C.card, border: `1px solid ${C.line}`, marginBottom: 16 }}>
-            <input value={goal} onChange={e => setGoal(e.target.value)} placeholder={t.placeholder} autoFocus
-              style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', color: C.text, fontSize: 15, padding: '6px 0' }} />
-            <button type="submit" disabled={!goal.trim()} style={{ width: 42, height: 42, borderRadius: 12, background: goal.trim() ? C.green : 'rgba(74,222,128,0.3)', color: '#0b1220', border: 'none', display: 'grid', placeItems: 'center', cursor: goal.trim() ? 'pointer' : 'not-allowed' }}>
-              <Send size={16} />
+            style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 10px 10px 16px', borderRadius: 16, background: C.card, border: `1px solid ${C.line}`, marginBottom: 14 }}>
+            <Search size={17} color={C.muted} />
+            <input value={goal} onChange={e => setGoal(e.target.value)} placeholder={t.placeholder}
+              style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', color: C.text, fontSize: 14.5, padding: '6px 0' }} />
+            <Mic size={16} color={C.muted} />
+            <button type="submit" disabled={!goal.trim()} style={{ width: 40, height: 40, borderRadius: 11, background: goal.trim() ? C.green : 'rgba(74,222,128,0.3)', color: '#0b1220', border: 'none', display: 'grid', placeItems: 'center', cursor: goal.trim() ? 'pointer' : 'not-allowed' }}>
+              <Send size={15} />
             </button>
           </form>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 26 }}>
-            {chips.map(c => <button key={c} onClick={() => setGoal(c)} style={{ padding: '9px 14px', borderRadius: 999, fontSize: 13, fontWeight: 700, background: 'rgba(255,255,255,0.04)', color: '#cbd5e1', border: `1px solid ${C.line}`, cursor: 'pointer' }}>{c}</button>)}
+
+          {/* Chips + Upload */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 22 }}>
+            {chips.map(c => (
+              <button key={c} onClick={() => setGoal(c)} style={{ padding: '8px 13px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: 'rgba(255,255,255,0.04)', color: '#cbd5e1', border: `1px solid ${C.line}`, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {c}
+              </button>
+            ))}
+            <button onClick={() => navigate('/documents')} style={{ padding: '8px 13px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: C.greenSoft, color: C.green, border: `1px solid ${C.green}55`, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Upload size={13} /> {t.uploadPdf}
+            </button>
           </div>
-          {goal.trim() && matches.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 26 }}>
-              {matches.slice(0, 4).map(m => (
-                <button key={m.id} onClick={() => void openDoc(m)} style={{ textAlign: 'left', padding: '16px 18px', borderRadius: 16, background: C.greenSoft, border: `1px solid rgba(74,222,128,0.35)`, color: C.text, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, cursor: 'pointer' }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.ai_course_title || m.file_name}</div>
-                    <div style={{ fontSize: 12, color: C.muted }}>{m.ai_subject || 'General'}{m.ai_summary ? ' · ' + m.ai_summary.slice(0, 80) : ''}</div>
-                  </div>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: C.green, fontSize: 13, fontWeight: 800 }}>{t.startCourse} <ArrowRight size={15} /></span>
-                </button>
-              ))}
-            </div>
-          )}
+
+          {/* Search result / generation prompt */}
           {goal.trim() && matches.length === 0 && (
-            <div style={{ marginBottom: 26 }}>
-              <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>{t.notFound}</div>
-              <button onClick={() => void openFreeTopic(goal)} style={{ padding: '12px 18px', borderRadius: 12, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ marginBottom: 22, padding: 16, borderRadius: 14, background: C.amberSoft, border: `1px solid ${C.amber}44` }}>
+              <div style={{ fontSize: 13, color: C.amber, fontWeight: 700, marginBottom: 10 }}>{t.notFound}</div>
+              <button onClick={() => void openFreeTopic(goal)} style={{ padding: '11px 16px', borderRadius: 11, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 {t.generateFree}: "{goal.trim()}" <ArrowRight size={15} />
               </button>
             </div>
           )}
+
+          {/* YOUR COURSES */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+            <div>
+              <div style={{ fontSize: 11, color: C.muted, letterSpacing: 1.2, textTransform: 'uppercase', fontWeight: 800 }}>{t.classCourses}</div>
+              <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>{totalCount} {t.classCoursesSub}</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {([
+                  { id: 'all', label: t.allTab },
+                  { id: 'inprogress', label: t.inProgressTab },
+                  { id: 'completed', label: t.completedTab },
+                ] as const).map(x => (
+                  <button key={x.id} onClick={() => setTab(x.id)} style={{ padding: '6px 12px', borderRadius: 999, fontSize: 12, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: tab === x.id ? C.green : 'transparent', color: tab === x.id ? '#0b1220' : C.muted }}>
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: `1px solid ${C.line}` }}>
+                <button onClick={() => setView('grid')} title={t.gridView} style={{ padding: 6, borderRadius: 6, border: 'none', cursor: 'pointer', background: view === 'grid' ? C.green : 'transparent', color: view === 'grid' ? '#0b1220' : C.muted }}><Grid3x3 size={14} /></button>
+                <button onClick={() => setView('list')} title={t.listView} style={{ padding: 6, borderRadius: 6, border: 'none', cursor: 'pointer', background: view === 'list' ? C.green : 'transparent', color: view === 'list' ? '#0b1220' : C.muted }}><List size={14} /></button>
+              </div>
+            </div>
+          </div>
+
           {docs.length === 0 && (
-            <div style={{ padding: 18, borderRadius: 14, background: 'rgba(255,255,255,0.03)', border: `1px solid ${C.line}`, fontSize: 13, color: C.muted }}>
-              {t.noDocs} <button onClick={() => navigate('/documents')} style={{ background: 'none', border: 'none', color: C.green, fontWeight: 700, cursor: 'pointer' }}>{t.uploadFirst}</button>
+            <div style={{ padding: 22, borderRadius: 16, background: C.card, border: `1px dashed ${C.line}`, textAlign: 'center', marginTop: 12 }}>
+              <FileText size={28} color={C.muted} style={{ marginBottom: 10 }} />
+              <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>{t.noDocs}</div>
+              <button onClick={() => navigate('/documents')} style={{ padding: '11px 18px', borderRadius: 11, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                <Upload size={15} /> {t.uploadFirst}
+              </button>
             </div>
           )}
-        </div>
-      </div>
-    </div>
-  )
 
+          {/* Course cards */}
+          {filteredBySearch.length > 0 && (
+            <div style={{
+              display: view === 'grid' ? 'grid' : 'flex',
+              gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(300px, 1fr))',
+              flexDirection: 'column',
+              gap: 14, marginTop: 8,
+            }}>
+              {filteredBySearch.map(d => {
+                const st = subjectStyle(d.ai_subject)
+                const Icon = st.icon
+                const courseKey = CACHE_KEY(d.id, lang)
+                const covKey = COVERED_KEY(d.id, lang)
+                let unitsTotal = 0, coveredUnits = 0, hasCache = false
+                try {
+                  const p = JSON.parse(localStorage.getItem(courseKey) || 'null')
+                  unitsTotal = Array.isArray(p?.units) ? p.units.length : 0
+                  hasCache = !!p
+                  const c = JSON.parse(localStorage.getItem(covKey) || '{}')
+                  coveredUnits = Object.values(c).filter(Boolean).length
+                } catch {}
+                const prog = unitsTotal ? Math.round((coveredUnits / unitsTotal) * 100) : 0
+                const started = coveredUnits > 0
+                const menuOpen = menuOpenId === d.id
+                return (
+                  <div key={d.id} style={{ position: 'relative', borderRadius: 18, background: C.card, border: `1px solid ${C.line}`, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                        <div style={{ width: 42, height: 42, borderRadius: 12, background: st.soft, border: `1px solid ${st.color}55`, display: 'grid', placeItems: 'center', color: st.color, flexShrink: 0 }}>
+                          <Icon size={20} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 14.5, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.ai_course_title || d.file_name}</div>
+                          <div style={{ fontSize: 11.5, color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.ai_subject || 'General'}</div>
+                        </div>
+                      </div>
+                      <button onClick={() => setMenuOpenId(menuOpen ? null : d.id)} style={{ padding: 6, borderRadius: 8, background: 'transparent', color: C.muted, border: 'none', cursor: 'pointer' }}>
+                        <MoreVertical size={16} />
+                      </button>
+                    </div>
+
+                    {menuOpen && (
+                      <div style={{ position: 'absolute', top: 52, right: 14, zIndex: 30, minWidth: 160, borderRadius: 12, background: C.card2, border: `1px solid ${C.line}`, boxShadow: '0 12px 30px rgba(0,0,0,0.4)', overflow: 'hidden' }}>
+                        <button onClick={() => { setMenuOpenId(null); void openDoc(d) }} style={{ width: '100%', textAlign: 'left', padding: '10px 14px', background: 'transparent', border: 'none', color: C.text, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Play size={14} /> {t.open}
+                        </button>
+                        <button onClick={() => void removeDoc(d)} style={{ width: '100%', textAlign: 'left', padding: '10px 14px', background: 'transparent', border: 'none', color: C.red, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, borderTop: `1px solid ${C.line}` }}>
+                          <Trash2 size={14} /> {t.remove}
+                        </button>
+                      </div>
+                    )}
+
+                    <div>
+                      <div style={{ height: 6, borderRadius: 999, background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                        <div style={{ width: `${prog}%`, height: '100%', background: `linear-gradient(90deg,${st.color},${C.green})` }} />
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
+                        <span style={{ fontSize: 11.5, color: C.muted }}>
+                          {hasCache
+                            ? `${prog}% ${t.completedPct} (${coveredUnits}/${unitsTotal} ${t.lessonsSuffix})`
+                            : t.notStarted}
+                        </span>
+                        <button onClick={() => void openDoc(d)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'transparent', border: 'none', color: C.green, fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>
+                          {started ? t.continueCourse : t.startCourse} <ArrowRight size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {goal.trim() && filteredBySearch.length === 0 && matches.length === 0 && (
+            <div style={{ marginTop: 14, fontSize: 12.5, color: C.muted }}>{t.notFound}</div>
+          )}
+        </div>
+
+        {/* Mobile bottom tab bar */}
+        {isMobile && (
+          <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 50, display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', background: C.card, borderTop: `1px solid ${C.line}`, padding: '8px 4px 10px' }}>
+            {[
+              { icon: Home, label: t.navHome, action: () => window.scrollTo({ top: 0, behavior: 'smooth' }) },
+              { icon: BookMarked, label: t.navCourses, action: () => {} },
+              { icon: Upload, label: t.navUpload, action: () => navigate('/documents') },
+              { icon: MessageCircle, label: t.navTutor, action: () => setChatOpen(true) },
+              { icon: User, label: t.navProfile, action: () => navigate('/dashboard') },
+            ].map((item, i) => {
+              const Icon = item.icon
+              return (
+                <button key={i} onClick={item.action} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'transparent', border: 'none', color: i === 0 ? C.green : C.muted, fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>
+                  <Icon size={18} /> {item.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {/* Chat on landing page */}
+        {chatOpen && (
+          <div style={
+            isMobile
+              ? { position: 'fixed', left: 0, right: 0, bottom: 62, height: '48vh', zIndex: 60, background: C.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTop: `1px solid ${C.line}`, display: 'flex', flexDirection: 'column', boxShadow: '0 -12px 40px rgba(0,0,0,0.5)' }
+              : { position: 'fixed', top: 0, right: 0, bottom: 0, width: 380, background: C.card, borderLeft: `1px solid ${C.line}`, zIndex: 60, display: 'flex', flexDirection: 'column', boxShadow: '0 0 40px rgba(0,0,0,0.5)' }
+          }>
+            <div style={{ padding: '12px 14px', borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <MessageCircle size={16} color={C.green} />
+                <div style={{ fontSize: 13, fontWeight: 800 }}>{t.askAI}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                {(['auto', 'class', 'general'] as ChatMode[]).map(m => (
+                  <button key={m} onClick={() => setChatMode(m)} style={{ padding: '4px 9px', borderRadius: 8, fontSize: 10.5, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === m ? C.green : 'transparent', color: chatMode === m ? '#0b1220' : C.muted }}>
+                    {m === 'auto' ? t.autoMode : m === 'class' ? t.classMode : t.generalMode}
+                  </button>
+                ))}
+                <button onClick={() => setChatOpen(false)} style={{ padding: '5px 7px', borderRadius: 8, background: 'transparent', color: C.muted, border: `1px solid ${C.line}`, cursor: 'pointer' }}><X size={14} /></button>
+              </div>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {messages.length === 0 && <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55 }}>{t.askPlaceholder}</div>}
+              {messages.map((m, i) => (
+                <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '90%', padding: '10px 12px', borderRadius: 12, background: m.role === 'user' ? C.greenSoft : 'rgba(255,255,255,0.05)', border: m.role === 'user' ? `1px solid ${C.green}55` : `1px solid ${C.line}`, fontSize: 13, lineHeight: 1.55, color: C.text, whiteSpace: 'pre-wrap' }}>
+                  {m.text}
+                </div>
+              ))}
+              {chatBusy && <div style={{ alignSelf: 'flex-start', fontSize: 12, color: C.muted, display: 'flex', alignItems: 'center', gap: 6 }}><LoaderCircle size={13} className="spin" /> {t.thinking}</div>}
+            </div>
+            <form onSubmit={e => { e.preventDefault(); void sendChat() }} style={{ display: 'flex', gap: 8, padding: 10, borderTop: `1px solid ${C.line}` }}>
+              <input value={chatInput} onChange={e => setChatInput(e.target.value)} placeholder={t.askPlaceholder} style={{ flex: 1, border: 'none', outline: 'none', background: 'rgba(255,255,255,0.04)', color: C.text, padding: '10px 12px', borderRadius: 10, fontSize: 13 }} />
+              <button type="submit" disabled={!chatInput.trim() || chatBusy} style={{ width: 40, height: 40, borderRadius: 10, background: chatInput.trim() && !chatBusy ? C.green : 'rgba(74,222,128,0.3)', color: '#0b1220', border: 'none', display: 'grid', placeItems: 'center', cursor: chatInput.trim() && !chatBusy ? 'pointer' : 'not-allowed' }}><Send size={15} /></button>
+            </form>
+          </div>
+        )}
+        {!chatOpen && (
+          <button onClick={() => setChatOpen(true)} style={{ position: 'fixed', right: 20, bottom: isMobile ? 84 : 20, zIndex: 40, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderRadius: 999, background: C.green, color: '#0b1220', border: 'none', fontWeight: 800, fontSize: 13, cursor: 'pointer', boxShadow: '0 8px 24px rgba(74,222,128,0.35)' }}>
+            <MessageCircle size={16} /> {t.askAI}
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  /* ================= PATHWAY VIEW (UNCHANGED FROM v10.2) ================= */
   const title = path?.title || activeDoc?.ai_course_title || activeDoc?.file_name || activeGoal || 'Vibe Learning'
   const topicLabel = activeDoc?.ai_subject || activeGoal || path?.topic || 'General'
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 900
 
   if (!path && generating) return (
     <div style={{ minHeight: '100vh', background: C.bg, color: C.text, display: 'flex', flexDirection: 'column' }}>
@@ -1151,6 +1464,10 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
               </button>
             )
           })}
+          <button onClick={() => { setShowFinal(true); window.scrollTo({ top: 0, behavior: 'smooth' }) }} style={{ flexShrink: 0, minWidth: 130, textAlign: 'left', padding: '8px 12px', borderRadius: 12, background: showFinal ? C.amberSoft : 'rgba(255,255,255,0.03)', border: showFinal ? `1px solid ${C.amber}88` : `1px solid ${C.line}`, color: C.amber, cursor: 'pointer' }}>
+            <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: 700 }}>{t.finalExam}</div>
+            <div style={{ fontSize: 12, fontWeight: 800 }}>🏁</div>
+          </button>
         </div>
       )}
 
@@ -1245,8 +1562,48 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
         )}
       </div>
 
-      {chatOpen && (
-        <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: isMobile ? '100%' : 380, background: C.card, borderLeft: `1px solid ${C.line}`, zIndex: 60, display: 'flex', flexDirection: 'column', boxShadow: '0 0 40px rgba(0,0,0,0.5)' }}>
+      {/* Mobile bottom sheet chat (study view) */}
+      {chatOpen && isMobile && (
+        <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, height: '52vh', zIndex: 60, background: C.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTop: `1px solid ${C.line}`, display: 'flex', flexDirection: 'column', boxShadow: '0 -12px 40px rgba(0,0,0,0.5)' }}>
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0 4px' }}>
+            <div style={{ width: 40, height: 4, borderRadius: 999, background: 'rgba(255,255,255,0.25)' }} />
+          </div>
+          <div style={{ padding: '4px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <MessageCircle size={16} color={C.green} />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 800 }}>{t.askAI}</div>
+                <div style={{ fontSize: 10, color: C.muted, maxWidth: 180, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{path?.title || title}{unit ? ` · ${unit.title}` : ''}</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              {(['auto', 'class', 'general'] as ChatMode[]).map(m => (
+                <button key={m} onClick={() => setChatMode(m)} style={{ padding: '4px 8px', borderRadius: 8, fontSize: 10.5, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === m ? C.green : 'transparent', color: chatMode === m ? '#0b1220' : C.muted }}>
+                  {m === 'auto' ? t.autoMode : m === 'class' ? t.classMode : t.generalMode}
+                </button>
+              ))}
+              <button onClick={() => setChatOpen(false)} style={{ padding: '5px 7px', borderRadius: 8, background: 'transparent', color: C.muted, border: `1px solid ${C.line}`, cursor: 'pointer' }}><X size={14} /></button>
+            </div>
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '0 14px 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {messages.length === 0 && <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55 }}>{t.askPlaceholder}</div>}
+            {messages.map((m, i) => (
+              <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '90%', padding: '10px 12px', borderRadius: 12, background: m.role === 'user' ? C.greenSoft : 'rgba(255,255,255,0.05)', border: m.role === 'user' ? `1px solid ${C.green}55` : `1px solid ${C.line}`, fontSize: 13, lineHeight: 1.55, color: C.text, whiteSpace: 'pre-wrap' }}>
+                {m.text}
+              </div>
+            ))}
+            {chatBusy && <div style={{ alignSelf: 'flex-start', fontSize: 12, color: C.muted, display: 'flex', alignItems: 'center', gap: 6 }}><LoaderCircle size={13} className="spin" /> {t.thinking}</div>}
+          </div>
+          <form onSubmit={e => { e.preventDefault(); void sendChat() }} style={{ display: 'flex', gap: 8, padding: 10, borderTop: `1px solid ${C.line}` }}>
+            <input value={chatInput} onChange={e => setChatInput(e.target.value)} placeholder={t.askPlaceholder} style={{ flex: 1, border: 'none', outline: 'none', background: 'rgba(255,255,255,0.04)', color: C.text, padding: '10px 12px', borderRadius: 10, fontSize: 13 }} />
+            <button type="submit" disabled={!chatInput.trim() || chatBusy} style={{ width: 40, height: 40, borderRadius: 10, background: chatInput.trim() && !chatBusy ? C.green : 'rgba(74,222,128,0.3)', color: '#0b1220', border: 'none', display: 'grid', placeItems: 'center', cursor: chatInput.trim() && !chatBusy ? 'pointer' : 'not-allowed' }}><Send size={15} /></button>
+          </form>
+        </div>
+      )}
+
+      {/* Desktop side chat (study view) */}
+      {chatOpen && !isMobile && (
+        <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: 380, background: C.card, borderLeft: `1px solid ${C.line}`, zIndex: 60, display: 'flex', flexDirection: 'column', boxShadow: '0 0 40px rgba(0,0,0,0.5)' }}>
           <div style={{ padding: '12px 14px', borderBottom: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <MessageCircle size={16} color={C.green} />
@@ -1255,9 +1612,12 @@ export default function MyClass({ api }: { api: (p: string, o?: RequestInit) => 
                 <div style={{ fontSize: 10.5, color: C.muted }}>{path?.title || title}{unit ? ` · ${unit.title}` : ''}</div>
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button onClick={() => setChatMode('class')} style={{ padding: '5px 10px', borderRadius: 8, fontSize: 11, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === 'class' ? C.green : 'transparent', color: chatMode === 'class' ? '#0b1220' : C.muted }}>{t.classMode}</button>
-              <button onClick={() => setChatMode('general')} style={{ padding: '5px 10px', borderRadius: 8, fontSize: 11, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === 'general' ? C.green : 'transparent', color: chatMode === 'general' ? '#0b1220' : C.muted }}>{t.generalMode}</button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              {(['auto', 'class', 'general'] as ChatMode[]).map(m => (
+                <button key={m} onClick={() => setChatMode(m)} style={{ padding: '5px 9px', borderRadius: 8, fontSize: 10.5, fontWeight: 800, cursor: 'pointer', border: `1px solid ${C.line}`, background: chatMode === m ? C.green : 'transparent', color: chatMode === m ? '#0b1220' : C.muted }}>
+                  {m === 'auto' ? t.autoMode : m === 'class' ? t.classMode : t.generalMode}
+                </button>
+              ))}
               <button onClick={() => setChatOpen(false)} style={{ padding: '6px 8px', borderRadius: 8, background: 'transparent', color: C.muted, border: `1px solid ${C.line}`, cursor: 'pointer' }}><X size={14} /></button>
             </div>
           </div>
