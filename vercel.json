@@ -1,7 +1,8 @@
+
 {
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!sitemap\\.xml|robots\\.txt|favicon\\.svg|icons\\.svg).*)",
       "destination": "/index.html"
     }
   ]
